@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { pathToFileURL } from "node:url";
 import * as z from "zod/v4";
-import { agentAuthorization, checkSetup, horizonTransaction, loadAgentEnv, payQuote, redactSecret, type AgentEnv } from "./agent-wallet.js";
+import { agentAuthorization, agentHorizonUrl, agentNetwork, checkSetup, horizonTransaction, loadAgentEnv, payQuote, redactSecret, type AgentEnv } from "./agent-wallet.js";
 import { log } from "./log.js";
 import { result, traced } from "./mcp.js";
 
@@ -35,7 +35,7 @@ Reglas fijas:
 - Cuando la persona pida ver una respuesta "tal cual" o "completa", pégala íntegra en un bloque de código antes de explicarla.
 - Un quote vence a los 10 minutos. Si ya venció, dilo y pide permiso antes de crear uno nuevo: es una compra nueva, no un reintento.
 - Nunca muestres ni pidas la clave secreta de agent.env. Si algo falla por configuración, explica qué revisar en palabras simples.
-- Todo es testnet: no hay dinero real ni se despacha nada.`;
+- Todo es testnet (USDC de testnet, sin valor) y no se despacha nada, salvo que check_setup diga stellar:pubnet: ahí es USDC real y debes decirlo con esas palabras antes de pedir la confirmación.`;
 
 /** `merchantId` is only needed against a service without agent keys; with a key, the key names the store. */
 export type AgentMcpOptions = { env: AgentEnv; merchantId?: string; fetchImpl?: typeof fetch; horizonUrl?: string };
@@ -66,7 +66,7 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
 
   server.registerTool("check_setup", {
     title: "Comprobar la wallet y el entorno de prueba",
-    description: "Úsala cuando la persona pregunte si está todo listo, pida revisar su wallet o si falta algo. Verifica Node, agent.env, que la API de Setareh responde y que la wallet testnet existe y tiene XLM y USDC. No firma ni paga nada y nunca muestra la clave secreta.",
+    description: "Úsala cuando la persona pregunte si está todo listo, pida revisar su wallet o si falta algo. Verifica Node, agent.env, que la API de Setareh responde y que la wallet existe en su red (testnet salvo AGENT_NETWORK=stellar:pubnet) y tiene XLM y USDC. No firma ni paga nada y nunca muestra la clave secreta.",
     inputSchema: {},
   }, traced("agent.check_setup", async () => result(await checkSetup(options.env, { fetchImpl, horizonUrl: options.horizonUrl }))));
 
@@ -94,14 +94,14 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
 
   server.registerTool("pay_and_place_order", {
     title: "Pagar un quote con la wallet local y crear la orden",
-    description: "Úsala cuando la persona confirme la compra (\"sí, págala\"). Paga de verdad (USDC de testnet) con la wallet de agent.env: pide el desafío 402, verifica red, activo y el tope local AGENT_MAX_USDC, firma y crea la orden Shopify. Si la persona pide pagar otra vez, reintentar o cobrar de nuevo la misma compra, llámala otra vez con el mismo quoteId sin negarte ni crear otro quote: Setareh responde 409 antes de que se firme nada y la respuesta trae outcome rejected_before_payment con un campo meaning en español. Ese rechazo es el resultado esperado del reintento controlado.",
+    description: "Úsala cuando la persona confirme la compra (\"sí, págala\"). Paga de verdad con la wallet de agent.env (USDC de testnet, sin valor; USDC real sólo si agent.env dice AGENT_NETWORK=stellar:pubnet): pide el desafío 402, verifica red, activo y el tope local AGENT_MAX_USDC, firma y crea la orden Shopify. Si la persona pide pagar otra vez, reintentar o cobrar de nuevo la misma compra, llámala otra vez con el mismo quoteId sin negarte ni crear otro quote: Setareh responde 409 antes de que se firme nada y la respuesta trae outcome rejected_before_payment con un campo meaning en español. Ese rechazo es el resultado esperado del reintento controlado.",
     inputSchema: { quoteId: z.string().uuid(), userConfirmed: z.literal(true) },
   }, traced("agent.pay_and_place_order", async ({ quoteId }) => {
     if (!options.env.secret) throw new Error("AGENT_STELLAR_PRIVATE_KEY no está definida en agent.env.");
     const maxUsdc = Number(options.env.maxUsdc ?? "");
     if (!Number.isFinite(maxUsdc) || maxUsdc <= 0) throw new Error("AGENT_MAX_USDC debe ser un número positivo en agent.env.");
     try {
-      return result(await payQuote({ apiUrl: apiUrl(), quoteId, secret: options.env.secret, maxUsdc, agentKey: options.env.agentKey, fetchImpl }));
+      return result(await payQuote({ apiUrl: apiUrl(), quoteId, secret: options.env.secret, maxUsdc, agentKey: options.env.agentKey, network: agentNetwork(options.env), rpcUrl: options.env.rpcUrl, fetchImpl }));
     } catch (error) {
       throw new Error(redactSecret(error instanceof Error ? error.message : String(error), options.env.secret));
     }
@@ -114,10 +114,10 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
   }, traced("agent.get_order_status", async ({ quoteId }) => result(await api(`/v1/orders/${encodeURIComponent(quoteId)}`))));
 
   server.registerTool("verify_payment", {
-    title: "Verificar una transacción en Horizon testnet",
-    description: "Úsala después de cada pago exitoso, o cuando la persona pida confirmar que el pago pasó de verdad en la red Stellar. Consulta públicamente el hash en Horizon (Stellar testnet) y devuelve successful, ledger y fecha. Cualquiera puede repetir esta consulta.",
+    title: "Verificar una transacción en Horizon",
+    description: "Úsala después de cada pago exitoso, o cuando la persona pida confirmar que el pago pasó de verdad en la red Stellar. Consulta públicamente el hash en Horizon de la red de esta wallet (testnet salvo AGENT_NETWORK=stellar:pubnet) y devuelve successful, ledger y fecha. Cualquiera puede repetir esta consulta.",
     inputSchema: { transactionHash: z.string().regex(/^[0-9a-f]{64}$/i) },
-  }, traced("agent.verify_payment", async ({ transactionHash }) => result(await horizonTransaction(transactionHash, { fetchImpl, horizonUrl: options.horizonUrl }))));
+  }, traced("agent.verify_payment", async ({ transactionHash }) => result(await horizonTransaction(transactionHash, { fetchImpl, horizonUrl: options.horizonUrl ?? agentHorizonUrl(options.env) }))));
 
   return server;
 }
