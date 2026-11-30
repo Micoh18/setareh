@@ -22,7 +22,7 @@ además estas rutas, usadas por Shopify y no por agentes:
 | --- | --- | --- |
 | `GET` | `/shopify/install?shop=<tienda>.myshopify.com` | Inicia la autorización y redirige a Shopify. |
 | `GET` | `/shopify/oauth/callback` | Recibe el código, verifica HMAC y `state`, guarda tokens cifrados, registra la tienda y redirige a su página de configuración. |
-| `GET` / `POST` | `/shopify/setup?token=` | Página donde la tienda escribe su dirección Stellar y sus topes. El enlace sirve una vez y vence a los 30 minutos. |
+| `GET` / `POST` | `/shopify/setup?token=` | Página donde la tienda escribe su dirección Stellar y sus topes. El enlace sirve una vez y vence a las 2 horas. Un enlace vencido, ya usado o desconocido responde `410` con una página que explica cómo obtener uno nuevo. |
 | `POST` | `/shopify/webhooks/app-uninstalled` | Verifica la firma del webhook, borra los tokens de la tienda y la deja sin aceptar quotes nuevos. |
 
 ## Identificar al agente

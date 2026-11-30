@@ -61,8 +61,10 @@ Hay dos maneras de registrar una tienda:
   equipo de Setareh los escribe, y el entorno no los sobrescribe después.
 
 `npm run merchant -- list` muestra las tiendas registradas; `limits`, `disable`
-y `enable` cambian topes o pausan una tienda. La dirección de cobro no se puede
-cambiar desde ese comando.
+y `enable` cambian topes o pausan una tienda, y `rename` cambia el nombre que
+ven los agentes. La dirección de cobro no se puede cambiar desde ese comando.
+En la tienda del entorno, un nombre puesto con `rename` prevalece sobre
+`SETAREH_MERCHANT_NAME` desde ese momento.
 
 ## Agentes
 

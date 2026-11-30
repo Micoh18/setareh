@@ -61,6 +61,16 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
    --label "<quién>"` emite una clave. Una release que activa las claves deja
    sin acceso a todo agente que aún no tenga la suya: emítelas en el mismo
    momento del despliegue.
+   Si una tienda quedó con su identificador técnico como nombre,
+   `node dist/merchant.js rename <merchantId> --name "<nombre>"` lo corrige
+   (2 a 80 caracteres: letras, números, espacios y signos simples). El nombre
+   nuevo aparece en el catálogo (`storeName`) y queda en el log como
+   `merchant.display_name_changed`. En la tienda definida por el entorno, ese
+   nombre prevalece desde entonces sobre `SETAREH_MERCHANT_NAME` en cada
+   arranque, y el arranque registra `merchant.env_name_ignored` si ambos
+   difieren: actualiza también la variable para que no se contradigan. En una
+   tienda configurada por su dueña, el nombre dura hasta que ella vuelva a
+   guardar su página de configuración.
 6. Si cambiaste configuración no secreta, edítala en el entorno del despliegue
    y vuelve a desplegar. Si cambiaste un secreto, cárgalo en el gestor del
    proveedor y vuelve a desplegar; nunca lo pegues en el repositorio.

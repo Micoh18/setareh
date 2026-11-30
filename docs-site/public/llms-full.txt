@@ -938,11 +938,23 @@ cuatro datos. Hasta guardarlos la tienda no recibe compras.
 | Tope por orden (USDC) | Ninguna compra por este canal puede superarlo. |
 | Tope por día (USDC) | Suma máxima de las compras de un día; el día cambia a las 00:00 UTC. |
 
-Los eliges tú; nadie del equipo de Setareh los escribe por ti. El enlace a esa
-página sirve una sola vez y vence a los 30 minutos. Para cambiar la dirección o
-los topes más adelante, vuelve a abrir la app desde el administrador de
-Shopify: se repite la autorización y recibes un enlace nuevo. Así, sólo quien
-tiene sesión en la tienda puede decidir a dónde va su dinero.
+Los eliges tú; nadie del equipo de Setareh los escribe por ti. Para cambiar la
+dirección o los topes más adelante, vuelve a abrir la app desde el
+administrador de Shopify: se repite la autorización y recibes un enlace nuevo.
+Así, sólo quien tiene sesión en la tienda puede decidir a dónde va su dinero.
+
+### Ten lista la cuenta antes de aprobar
+
+El enlace a esa página sirve una sola vez y vence **2 horas** después de
+aprobar la app; la página muestra cuánto tiempo queda. Si es tu primera cuenta
+Stellar, créala, fondéala y agrégale la trustline a USDC de testnet antes de
+instalar: es lo que más tiempo toma.
+
+Si el enlace venció o ya se usó, la página lo dice. Para obtener uno nuevo,
+entra al administrador de Shopify, abre **Apps** y vuelve a abrir Setareh;
+Shopify te pide confirmar la autorización y te trae a un enlace nuevo. Abrir
+un enlace nuevo deja sin efecto el anterior. La cuenta que ya preparaste sigue
+sirviendo.
 
 Nunca pegues ahí una clave secreta (las que empiezan con `S`). La página la
 rechaza y no la muestra de vuelta, pero una clave secreta que salió de tu
@@ -1401,6 +1413,16 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
    --label "<quién>"` emite una clave. Una release que activa las claves deja
    sin acceso a todo agente que aún no tenga la suya: emítelas en el mismo
    momento del despliegue.
+   Si una tienda quedó con su identificador técnico como nombre,
+   `node dist/merchant.js rename <merchantId> --name "<nombre>"` lo corrige
+   (2 a 80 caracteres: letras, números, espacios y signos simples). El nombre
+   nuevo aparece en el catálogo (`storeName`) y queda en el log como
+   `merchant.display_name_changed`. En la tienda definida por el entorno, ese
+   nombre prevalece desde entonces sobre `SETAREH_MERCHANT_NAME` en cada
+   arranque, y el arranque registra `merchant.env_name_ignored` si ambos
+   difieren: actualiza también la variable para que no se contradigan. En una
+   tienda configurada por su dueña, el nombre dura hasta que ella vuelva a
+   guardar su página de configuración.
 6. Si cambiaste configuración no secreta, edítala en el entorno del despliegue
    y vuelve a desplegar. Si cambiaste un secreto, cárgalo en el gestor del
    proveedor y vuelve a desplegar; nunca lo pegues en el repositorio.
@@ -1890,8 +1912,10 @@ Hay dos maneras de registrar una tienda:
   equipo de Setareh los escribe, y el entorno no los sobrescribe después.
 
 `npm run merchant -- list` muestra las tiendas registradas; `limits`, `disable`
-y `enable` cambian topes o pausan una tienda. La dirección de cobro no se puede
-cambiar desde ese comando.
+y `enable` cambian topes o pausan una tienda, y `rename` cambia el nombre que
+ven los agentes. La dirección de cobro no se puede cambiar desde ese comando.
+En la tienda del entorno, un nombre puesto con `rename` prevalece sobre
+`SETAREH_MERCHANT_NAME` desde ese momento.
 
 ## Agentes
 
@@ -2015,7 +2039,7 @@ además estas rutas, usadas por Shopify y no por agentes:
 | --- | --- | --- |
 | `GET` | `/shopify/install?shop=<tienda>.myshopify.com` | Inicia la autorización y redirige a Shopify. |
 | `GET` | `/shopify/oauth/callback` | Recibe el código, verifica HMAC y `state`, guarda tokens cifrados, registra la tienda y redirige a su página de configuración. |
-| `GET` / `POST` | `/shopify/setup?token=` | Página donde la tienda escribe su dirección Stellar y sus topes. El enlace sirve una vez y vence a los 30 minutos. |
+| `GET` / `POST` | `/shopify/setup?token=` | Página donde la tienda escribe su dirección Stellar y sus topes. El enlace sirve una vez y vence a las 2 horas. Un enlace vencido, ya usado o desconocido responde `410` con una página que explica cómo obtener uno nuevo. |
 | `POST` | `/shopify/webhooks/app-uninstalled` | Verifica la firma del webhook, borra los tokens de la tienda y la deja sin aceptar quotes nuevos. |
 
 ## Identificar al agente
@@ -2372,7 +2396,7 @@ incidente real documentado.
 | Endpoint público recibe abuso (drafts reales, stock agotado) | Toda ruta de compra exige una clave de agente; la creación de quotes está limitada por clave y por tienda por hora (`429` con `Retry-After`), y el límite se guarda en la base de datos, así que un reinicio no lo pone en cero; los intentos sin clave válida se frenan por dirección; el despliegue termina HTTPS. | Una sola instancia; sin WAF. |
 | Una clave de agente se filtra | Sólo abre la API de una tienda y no mueve fondos; se revoca con un comando y deja de servir en el acto; los topes de la tienda acotan lo que puede cotizar; cada quote guarda qué clave lo creó. | Hasta la revocación, quien la tenga puede crear drafts y consumir el límite de esa clave. |
 | Un agente de una tienda cotiza, paga o lee en otra | La tienda se deduce de la clave; quotes y órdenes ajenos responden `401` antes de entregar un desafío de pago o llamar al facilitador. Cubierto por dos pruebas automáticas con dos tiendas. | Una ruta nueva que omita la comprobación; las actuales están cubiertas. |
-| Alguien redirige los cobros de una tienda a otra cuenta | La dirección sólo se cambia en la página de configuración, tras el consentimiento en Shopify y con un enlace de un solo uso que vence en 30 minutos; la cuenta debe existir y tener trustline a USDC; el entorno del servidor no la sobrescribe; el cambio queda registrado. | Quien controle la sesión de Shopify de la tienda puede cambiarla. La página no confirma la dirección por un segundo canal. |
+| Alguien redirige los cobros de una tienda a otra cuenta | La dirección sólo se cambia en la página de configuración, tras el consentimiento en Shopify y con un enlace de un solo uso que vence en 2 horas; la cuenta debe existir y tener trustline a USDC; el entorno del servidor no la sobrescribe; el cambio queda registrado. | Quien controle la sesión de Shopify de la tienda puede cambiarla. La página no confirma la dirección por un segundo canal. |
 | La persona dueña pega su clave secreta en la página de configuración | La página sólo acepta una dirección pública válida, y ante un error no devuelve en pantalla lo que se pegó. | La clave ya salió de su computador hacia el servidor en esa petición; debe darse por expuesta y reemplazarse. |
 | Una tienda vende más de lo que quiso exponer (error de precio, agente en bucle) | Topes propios por orden y por día (UTC), comprobados antes de crear nada en Shopify y otra vez con el total real; un exceso responde `402` sin requisitos de pago. | Dentro del tope, cada orden es válida; no hay reembolso automático. |
 | El agente altera datos de la persona compradora sin avisar | Las instrucciones del MCP comprador exigen mostrar el quote completo antes de pedir confirmación y avisar de cualquier corrección. | Depende del modelo que ejecute el agente; no hay validación estructural de que lo mostrado sea lo enviado. |
