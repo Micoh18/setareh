@@ -3,13 +3,13 @@ import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import { paymentMiddleware } from "@x402/express";
 import { FacilitatorResponseError, FacilitatorTimeoutError, SettleError } from "@x402/core/types";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
-import { DEFAULT_TESTNET_HORIZON_URL } from "@x402/stellar";
 import * as z from "zod/v4";
 import { authenticateAgentKey } from "./agent-keys.js";
-import { CommerceError, CommerceService } from "./commerce.js";
+import { CommerceError, CommerceService, asNetwork } from "./commerce.js";
 import type { AgentKeyRecord } from "./db.js";
 import { correlationIdFrom, errorMessage, log, withCorrelation } from "./log.js";
-import { SHOPIFY_SETUP_PATH, consumeSetupToken, createRecipientChecker, createSetupLink, echoableRecipient, peekSetupToken, setupFormPage, setupMessagePage, validateSetupForm, type RecipientChecker } from "./merchant-setup.js";
+import { SHOPIFY_SETUP_PATH, consumeSetupToken, createNetworkRecipientChecker, createSetupLink, echoableRecipient, peekSetupToken, setupFormPage, setupMessagePage, validateSetupForm, type RecipientChecker } from "./merchant-setup.js";
+import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missingPubnetSettings, networkOpen, valueNotice, type NetworkEndpoints, type StellarNetwork } from "./networks.js";
 import { DEFAULT_QUOTE_RATE_LIMITS, SlidingWindowLimiter, clientKey, type QuoteRateLimits } from "./rate-limit.js";
 import { SHOPIFY_CALLBACK_PATH, SHOPIFY_INSTALL_PATH, SHOPIFY_UNINSTALLED_WEBHOOK_PATH, ShopifyOAuth, ShopifyOAuthError, isValidShopDomain, verifyQueryHmac, verifyWebhookHmac } from "./shopify-oauth.js";
 import { lastProtocolCheck } from "./stellar-preflight.js";
@@ -51,6 +51,15 @@ export function classifySettlementFailure(error: unknown): { definite: boolean; 
   if (/^Facilitator settle failed \(\d+\)/.test(message)) return { definite: false, reason: "facilitator_http_error" };
   if (error instanceof TypeError) return { definite: false, reason: "facilitator_unreachable" };
   return { definite: false, reason: "facilitator_error" };
+}
+
+/** A facilitator client for one network; the pubnet one may need an API key, sent on every call. */
+function facilitatorFor(endpoints: NetworkEndpoints) {
+  const key = endpoints.facilitatorApiKey;
+  return new HTTPFacilitatorClient({
+    url: endpoints.facilitatorUrl,
+    ...(key ? { createAuthHeaders: async () => { const headers = { Authorization: `Bearer ${key}` }; return { verify: headers, settle: headers, supported: headers }; } } : {}),
+  });
 }
 
 const UUID_SEGMENT = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi;
@@ -130,7 +139,8 @@ function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: Shop
       const pending = peekSetupToken(service.db, body.token);
       const merchant = pending ? service.db.getMerchantByShop(pending.shop) : undefined;
       if (!pending || !merchant) return expired(response);
-      const { form, errors } = await validateSetupForm(body, checkRecipient);
+      // Checked on the store's current network; the page itself cannot change that network.
+      const { form, errors } = await validateSetupForm(body, checkRecipient, asNetwork(merchant.network));
       if (Object.keys(errors).length > 0) {
         const typed = (name: string) => (typeof body[name] === "string" ? String(body[name]).slice(0, 120) : "");
         return setupHeaders(response).status(422).send(setupFormPage({ token: String(body.token), merchant, errors, values: { name: typed("name"), stellarRecipient: echoableRecipient(body.stellarRecipient), maxOrderUsdc: typed("maxOrderUsdc"), maxDayUsdc: typed("maxDayUsdc") } }));
@@ -151,7 +161,7 @@ export type HttpAppOptions = {
   quoteRateLimits?: QuoteRateLimits;
   /** Overrides the configuration; "off" serves /v1 without agent keys (local development and single-store tests). */
   agentAuth?: "required" | "off";
-  /** Overridable for tests; production asks Horizon whether the address exists and trusts USDC. */
+  /** Overridable for tests; production asks the Horizon of the store's network whether the address exists and trusts its USDC. */
   checkRecipient?: RecipientChecker;
 };
 
@@ -178,13 +188,21 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
   const perStore = new SlidingWindowLimiter(limits.globalPerHour, 3_600_000, service.db, "quotes:store");
   const authFailures = new SlidingWindowLimiter(service.config.authFailuresPerHour ?? 30, 3_600_000, service.db, "auth:failed");
 
-  if (options.shopifyOAuth) registerShopifyOAuthRoutes(app, options.shopifyOAuth, service, options.checkRecipient ?? createRecipientChecker(service.config.stellarHorizonUrl ?? DEFAULT_TESTNET_HORIZON_URL));
+  if (options.shopifyOAuth) registerShopifyOAuthRoutes(app, options.shopifyOAuth, service, options.checkRecipient ?? createNetworkRecipientChecker(service.config));
   app.use(express.json({ limit: "64kb" }));
 
   app.get("/health", (_request: any, response: any) => {
     const protocol = lastProtocolCheck();
+    const pubnet = networkOpen(service.config, PUBNET);
     response.json({
+      // `network` is the network new stores start on; each store's own is listed under `stores`.
       ok: true, service: "setareh", network: service.config.stellarNetwork,
+      networks: {
+        [TESTNET]: { open: true },
+        [PUBNET]: { lock: service.config.pubnetAllowed ? "open" : "closed", configured: missingPubnetSettings(service.config).length === 0, open: pubnet.open, hardCaps: PUBNET_HARD_CAPS },
+      },
+      // Commercial names only (never the Shopify domain or the payout address) of the stores that can sell.
+      stores: service.db.listMerchants().filter((merchant) => merchant.status === "active").map((merchant) => ({ name: merchant.name, network: merchant.network, selling: networkOpen(service.config, merchant.network).open })),
       settlement: { verification: "rpc+horizon", worker: service.config.settlementWorker?.enabled === false ? "off" : "on" },
       protocol: protocol ? { known: protocol.known, rpc: protocol.rpc.protocolVersion, horizon: protocol.horizon.protocolVersion, supported: protocol.supported, checkedAt: protocol.checkedAt } : null,
       agentAuth,
@@ -234,7 +252,9 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
   app.get("/v1/merchants/:merchantId", (request: any, response: any, next: any) => {
     try {
       const merchant = service.merchant(merchantOf(request, request.params.merchantId));
-      response.json({ id: merchant.id, name: merchant.name, shopDomain: merchant.shopDomain, status: merchant.status, payment: { network: merchant.network, asset: service.config.stellarAsset }, limits: { maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc } });
+      // The limits shown are the ones that apply: on pubnet, never above the hard caps.
+      const caps = effectiveCaps(merchant);
+      response.json({ id: merchant.id, name: merchant.name, shopDomain: merchant.shopDomain, status: merchant.status, payment: { network: merchant.network, asset: service.config.stellarAsset, valueNotice: valueNotice(asNetwork(merchant.network)), open: networkOpen(service.config, merchant.network).open }, limits: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc, ...(caps.hardCapped ? { hardCapped: true } : {}) } });
     } catch (error) { next(error); }
   });
   app.get("/v1/catalog", async (request: any, response: any, next: any) => { try { response.json(await service.searchCatalog(merchantOf(request, request.query.merchantId), String(request.query.query ?? ""), Math.min(Math.max(Number(request.query.limit ?? 10), 1), 25))); } catch (error) { next(error); } });
@@ -246,8 +266,8 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
     } catch (error) { next(error); }
   });
 
-  const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: service.config.facilitatorUrl }))
-    .register(service.config.stellarNetwork, new ExactStellarScheme())
+  /** The settlement hooks, shared by the payment middleware of every network. */
+  const withSettlementHooks = (resourceServer: x402ResourceServer) => resourceServer
     // x402 only logs exceptions thrown by settle hooks, so a refusal must be returned as an abort.
     .onBeforeSettle(async (context) => {
       const path = (context.transportContext as { request?: { path?: string } } | undefined)?.request?.path;
@@ -266,15 +286,17 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       const quoteId = quoteIdFromPath(path);
       const hash = transactionHash(context.result);
       const reportedNetwork = (context.result as { network?: unknown } | undefined)?.network;
-      if (typeof reportedNetwork === "string" && reportedNetwork !== service.config.stellarNetwork) {
-        // F16: a hash from another network can never settle this quote; hold it instead of recording a payment.
+      const quoteNetwork = service.db.getQuote(quoteId)?.network;
+      if (typeof reportedNetwork === "string" && reportedNetwork !== quoteNetwork) {
+        // F16: a hash from any network other than the quote's own can never settle it, in either direction;
+        // hold it instead of recording a payment.
         service.rejectSettlementNetwork(quoteId, reportedNetwork, context.paymentPayload);
-        log("warn", "payment.network_mismatch", { quoteId, transactionHash: hash, network: reportedNetwork });
+        log("warn", "payment.network_mismatch", { quoteId, transactionHash: hash, network: reportedNetwork, reason: `quote_network:${quoteNetwork}` });
         return;
       }
       try {
         service.recordSettlement(quoteId, { payload: context.paymentPayload, receipt: context.result, transactionHash: hash });
-        log("info", "payment.settled", { quoteId, transactionHash: hash, network: service.config.stellarNetwork });
+        log("info", "payment.settled", { quoteId, transactionHash: hash, network: quoteNetwork });
       } catch (error) {
         // Funds moved but the settlement could not be recorded; the order handler will refuse this quote.
         service.markSettlementUnrecorded(quoteId);
@@ -289,19 +311,36 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       const attempt = service.recordSettlementFailure(quoteId, failure, context.paymentPayload);
       if (attempt) log(attempt.outcome === "unknown" ? "warn" : "info", attempt.outcome === "unknown" ? "payment.unknown" : "payment.failed", { quoteId, reason: failure.reason, transactionHash: failure.transaction, message: errorMessage(context.error) });
     });
-  const routes = {
-    "POST /v1/quotes/:quoteId/pay-and-place": {
-      accepts: {
-        scheme: "exact",
-        price: (context: { adapter: { getPath(): string } }) => `$${service.getPayableQuote(quoteIdFromPath(context.adapter.getPath())).totalUsdc}`,
-        network: service.config.stellarNetwork,
-        // Each quote is paid to its own store's address.
-        payTo: (context: { adapter: { getPath(): string } }) => service.recipientFor(service.getPayableQuote(quoteIdFromPath(context.adapter.getPath()))),
-        maxTimeoutSeconds: 60, extra: { paymentFlow: "upfront" },
+
+  /**
+   * One x402 payment middleware per network, each with its own facilitator and a single registered network,
+   * so a 402 can only ever name the quote's own network. Testnet's is built now (it syncs with its facilitator
+   * at start-up, as before); pubnet's only the first time an open pubnet quote is paid.
+   */
+  const paymentByNetwork = new Map<StellarNetwork, (request: any, response: any, next: any) => unknown>();
+  const paymentFor = (network: StellarNetwork) => {
+    const existing = paymentByNetwork.get(network);
+    if (existing) return existing;
+    const endpoints = endpointsFor(service.config, network);
+    if (!endpoints.facilitatorUrl) throw new CommerceError("network_not_available", "This store's payment network is not available on this service right now. Nothing was charged.", 409, { network });
+    const routes = {
+      "POST /v1/quotes/:quoteId/pay-and-place": {
+        accepts: {
+          scheme: "exact",
+          price: (context: { adapter: { getPath(): string } }) => `$${service.getPayableQuote(quoteIdFromPath(context.adapter.getPath())).totalUsdc}`,
+          network,
+          // Each quote is paid to its own store's address.
+          payTo: (context: { adapter: { getPath(): string } }) => service.recipientFor(service.getPayableQuote(quoteIdFromPath(context.adapter.getPath()))),
+          maxTimeoutSeconds: 60, extra: { paymentFlow: "upfront" },
+        },
+        description: "Settle a fixed Setareh quote in USDC before creating its Shopify order.",
       },
-      description: "Settle a fixed Setareh quote in USDC before creating its Shopify order.",
-    },
+    };
+    const middleware = paymentMiddleware(routes, withSettlementHooks(new x402ResourceServer(facilitatorFor(endpoints)).register(network, new ExactStellarScheme())));
+    paymentByNetwork.set(network, middleware);
+    return middleware;
   };
+  paymentFor(TESTNET);
   // Quotes with a signed payment being processed right now. The database claim is what guarantees a single
   // settlement; this makes the second of two simultaneous paid requests get a plain 409 instead of racing to it.
   const paying = new Set<string>();
@@ -310,7 +349,8 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       const quoteId = String(request.params.quoteId);
       // Ownership comes first: a key of another store never learns whether this quote can still be paid.
       assertOwns(request, service.db.getQuote(quoteId)?.merchantId);
-      service.getPayableQuote(quoteId);
+      // Refuses, with no payment requirements, a quote whose network its store no longer accepts (kill-switch).
+      request.paymentNetwork = asNetwork(service.getPayableQuote(quoteId).network);
       if (request.get("payment-signature") || request.get("x-payment")) {
         if (paying.has(quoteId)) throw new CommerceError("payment_in_progress", "A payment for this quote is already being processed and it cannot be charged again.", 409);
         paying.add(quoteId);
@@ -319,7 +359,11 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       next();
     } catch (error) { next(error); }
   });
-  app.use(paymentMiddleware(routes, resourceServer));
+  // Mounted at the root so x402 sees the full path; only a request the guard above accepted has a network.
+  app.use((request: any, response: any, next: any) => {
+    if (!request.paymentNetwork) return next();
+    try { return paymentFor(request.paymentNetwork)(request, response, next); } catch (error) { return next(error); }
+  });
   app.post("/v1/quotes/:quoteId/pay-and-place", async (request: any, response: any, next: any) => {
     try {
       const body = z.object({ userConfirmed: z.literal(true) }).parse(request.body);

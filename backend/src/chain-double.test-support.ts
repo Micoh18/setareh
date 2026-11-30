@@ -1,5 +1,5 @@
 import { StrKey, nativeToScVal, rpc } from "@stellar/stellar-sdk";
-import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
+import { TESTNET, PUBNET, usdcAddressFor, type StellarNetwork } from "./networks.js";
 import type { ChainReaders } from "./settlement-verification.js";
 import type { HorizonApi, HorizonBalanceChange } from "./stellar-horizon.js";
 import type { SettlementRpc } from "./stellar-settlement.js";
@@ -10,21 +10,26 @@ export type ChainTransfer = { hash: string; ledger: number; from: string; to: st
 
 /** Issuer of testnet USDC; its Stellar Asset Contract is USDC_TESTNET_ADDRESS. */
 export const USDC_TESTNET_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+/** Circle's issuer of USDC on the public network; its Stellar Asset Contract is USDC_PUBNET_ADDRESS. */
+export const USDC_PUBNET_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+
+const issuerOf = (network: StellarNetwork) => (network === PUBNET ? USDC_PUBNET_ISSUER : USDC_TESTNET_ISSUER);
+const passphraseOf = (network: StellarNetwork) => (network === PUBNET ? "Public Global Stellar Network ; September 2015" : "Test SDF Network ; September 2015");
 
 /** Fixtures use placeholder accounts such as "GTEST"; those travel as plain strings, real keys as addresses. */
 const addressVal = (value: string) => (StrKey.isValidEd25519PublicKey(value) ? nativeToScVal(value, { type: "address" }) : nativeToScVal(value, { type: "string" }));
 
-/** An RPC double that answers getTransaction and getEvents from a list of USDC transfers. */
-export function rpcFrom(transfers: ChainTransfer[], latestLedger: number, oldestLedger = 1, protocolVersion = 30): SettlementRpc {
-  const topics = (transfer: ChainTransfer) => [nativeToScVal("transfer", { type: "symbol" }), addressVal(transfer.from), addressVal(transfer.to), nativeToScVal(`USDC:${USDC_TESTNET_ISSUER}`)];
+/** An RPC double of one network that answers getTransaction and getEvents from a list of that network's USDC transfers. */
+export function rpcFrom(transfers: ChainTransfer[], latestLedger: number, oldestLedger = 1, protocolVersion = 30, network: StellarNetwork = TESTNET): SettlementRpc {
+  const topics = (transfer: ChainTransfer) => [nativeToScVal("transfer", { type: "symbol" }), addressVal(transfer.from), addressVal(transfer.to), nativeToScVal(`USDC:${issuerOf(network)}`)];
   return {
     getHealth: async () => ({ status: "healthy", latestLedger, oldestLedger, ledgerRetentionWindow: latestLedger - oldestLedger }),
-    getNetwork: async () => ({ passphrase: "Test SDF Network ; September 2015", protocolVersion: String(protocolVersion) }),
+    getNetwork: async () => ({ passphrase: passphraseOf(network), protocolVersion: String(protocolVersion) }),
     getTransaction: async (hash: string) => {
       const transfer = transfers.find((candidate) => candidate.hash === hash);
       if (!transfer) return { status: rpc.Api.GetTransactionStatus.NOT_FOUND, txHash: hash } as any;
       if (transfer.succeeded === false) return { status: rpc.Api.GetTransactionStatus.FAILED, txHash: hash, ledger: transfer.ledger } as any;
-      const event = { contractId: { toXdrObject: () => StrKey.decodeContract(USDC_TESTNET_ADDRESS) }, body: { type: "v0", v0: { topics: topics(transfer), data: nativeToScVal(transfer.amount, { type: "i128" }) } } };
+      const event = { contractId: { toXdrObject: () => StrKey.decodeContract(usdcAddressFor(network)) }, body: { type: "v0", v0: { topics: topics(transfer), data: nativeToScVal(transfer.amount, { type: "i128" }) } } };
       return { status: rpc.Api.GetTransactionStatus.SUCCESS, txHash: hash, ledger: transfer.ledger, events: { transactionEventsXdr: [], contractEventsXdr: [[event]] } } as any;
     },
     getEvents: async (request: any) => {
@@ -44,7 +49,7 @@ function units(amount: bigint) {
 }
 
 /** A Horizon double that answers from the same transfer list, so both readers agree unless told otherwise. */
-export function horizonFrom(transfers: ChainTransfer[], options: { protocolVersion?: number; overrides?: Partial<HorizonApi> } = {}): HorizonApi {
+export function horizonFrom(transfers: ChainTransfer[], options: { protocolVersion?: number; overrides?: Partial<HorizonApi>; network?: StellarNetwork } = {}): HorizonApi {
   return {
     transaction: async (hash) => {
       const transfer = transfers.find((candidate) => candidate.hash === hash);
@@ -53,7 +58,7 @@ export function horizonFrom(transfers: ChainTransfer[], options: { protocolVersi
     balanceChanges: async (hash) => {
       const transfer = transfers.find((candidate) => candidate.hash === hash);
       if (!transfer || transfer.succeeded === false) return [];
-      const change: HorizonBalanceChange = { assetType: "credit_alphanum4", assetCode: "USDC", assetIssuer: USDC_TESTNET_ISSUER, type: "transfer", from: transfer.from, to: transfer.to, amount: units(transfer.amount) };
+      const change: HorizonBalanceChange = { assetType: "credit_alphanum4", assetCode: "USDC", assetIssuer: issuerOf(options.network ?? TESTNET), type: "transfer", from: transfer.from, to: transfer.to, amount: units(transfer.amount) };
       return [change];
     },
     protocolVersion: async () => options.protocolVersion ?? 30,
@@ -61,8 +66,8 @@ export function horizonFrom(transfers: ChainTransfer[], options: { protocolVersi
   };
 }
 
-export function chainFrom(transfers: ChainTransfer[], latestLedger = 1_020, oldestLedger = 1, options: { horizon?: Partial<HorizonApi>; protocolVersion?: number } = {}): ChainReaders {
-  return { rpc: rpcFrom(transfers, latestLedger, oldestLedger, options.protocolVersion), horizon: horizonFrom(transfers, { protocolVersion: options.protocolVersion, overrides: options.horizon }) };
+export function chainFrom(transfers: ChainTransfer[], latestLedger = 1_020, oldestLedger = 1, options: { horizon?: Partial<HorizonApi>; protocolVersion?: number; network?: StellarNetwork } = {}): ChainReaders {
+  return { rpc: rpcFrom(transfers, latestLedger, oldestLedger, options.protocolVersion, options.network), horizon: horizonFrom(transfers, { protocolVersion: options.protocolVersion, overrides: options.horizon, network: options.network }) };
 }
 
 /**

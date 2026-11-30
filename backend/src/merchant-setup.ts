@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { Asset, Networks, StrKey } from "@stellar/stellar-sdk";
-import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
+import { Asset, StrKey } from "@stellar/stellar-sdk";
 import type { MerchantRecord, SetarehDatabase } from "./db.js";
+import { PUBNET, TESTNET, endpointsFor, isStellarNetwork, passphraseFor, usdcAddressFor, type NetworkConfig, type StellarNetwork } from "./networks.js";
 
 /**
  * The store's own setup page. After approving the app in Shopify the owner lands here and enters the
@@ -35,10 +35,14 @@ export function consumeSetupToken(db: SetarehDatabase, token: unknown) {
 
 export type RecipientCheck = { ok: true } | { ok: false; reason: "invalid_address" | "account_not_found" | "no_usdc_trustline" | "horizon_unavailable" };
 
-/** Verifies that an address can actually receive the store's USDC: it exists on the network and trusts the asset. */
-export type RecipientChecker = (address: string) => Promise<RecipientCheck>;
+/**
+ * Verifies that an address can actually receive the store's USDC: it exists on the store's network and trusts
+ * that network's USDC. Without a network it means testnet.
+ */
+export type RecipientChecker = (address: string, network?: StellarNetwork) => Promise<RecipientCheck>;
 
-export function createRecipientChecker(horizonUrl: string, fetchImpl: typeof fetch = fetch): RecipientChecker {
+/** A checker bound to one network's Horizon and USDC. */
+export function createRecipientChecker(horizonUrl: string, fetchImpl: typeof fetch = fetch, network: StellarNetwork = TESTNET): RecipientChecker {
   const base = horizonUrl.replace(/\/+$/, "");
   return async (address) => {
     if (!StrKey.isValidEd25519PublicKey(address)) return { ok: false, reason: "invalid_address" };
@@ -48,7 +52,7 @@ export function createRecipientChecker(horizonUrl: string, fetchImpl: typeof fet
       if (!response.ok) return { ok: false, reason: "horizon_unavailable" };
       const account = await response.json() as { balances?: Array<{ asset_type?: string; asset_code?: string; asset_issuer?: string }> };
       const trustsUsdc = (account.balances ?? []).some((line) => (line.asset_type === "credit_alphanum4" || line.asset_type === "credit_alphanum12")
-        && Boolean(line.asset_code) && Boolean(line.asset_issuer) && new Asset(line.asset_code!, line.asset_issuer!).contractId(Networks.TESTNET) === USDC_TESTNET_ADDRESS);
+        && Boolean(line.asset_code) && Boolean(line.asset_issuer) && new Asset(line.asset_code!, line.asset_issuer!).contractId(passphraseFor(network)) === usdcAddressFor(network));
       return trustsUsdc ? { ok: true } : { ok: false, reason: "no_usdc_trustline" };
     } catch {
       return { ok: false, reason: "horizon_unavailable" };
@@ -56,18 +60,34 @@ export function createRecipientChecker(horizonUrl: string, fetchImpl: typeof fet
   };
 }
 
+/** A checker that asks the Horizon of whichever network it is given (the store's own). */
+export function createNetworkRecipientChecker(config: NetworkConfig, fetchImpl: typeof fetch = fetch): RecipientChecker {
+  return (address, network = TESTNET) => createRecipientChecker(endpointsFor(config, network).horizonUrl, fetchImpl, network)(address);
+}
+
+/** How the network is named to a store owner. */
+function networkLabel(network: StellarNetwork) {
+  return network === PUBNET ? "la red principal de Stellar (pubnet, USDC real)" : "Stellar testnet";
+}
+
 export type SetupForm = { name: string; stellarRecipient: string; maxOrderUsdc: number; maxDayUsdc: number };
 export type SetupFormErrors = Partial<Record<"name" | "stellarRecipient" | "maxOrderUsdc" | "maxDayUsdc", string>>;
 
-const RECIPIENT_MESSAGES: Record<Exclude<RecipientCheck, { ok: true }>["reason"], string> = {
-  invalid_address: "No es una dirección pública Stellar válida. Empieza con G y tiene 56 caracteres.",
-  account_not_found: "Esa cuenta todavía no existe en Stellar testnet. Créala y fondéala antes de continuar.",
-  no_usdc_trustline: "La cuenta existe pero no puede recibir USDC: le falta la línea de confianza (trustline) al USDC de testnet.",
-  horizon_unavailable: "No se pudo consultar la red Stellar en este momento. Vuelve a intentarlo en unos minutos.",
-};
+export function recipientMessage(reason: Exclude<RecipientCheck, { ok: true }>["reason"], network: StellarNetwork = TESTNET) {
+  switch (reason) {
+    case "invalid_address": return "No es una dirección pública Stellar válida. Empieza con G y tiene 56 caracteres.";
+    case "account_not_found": return `Esa cuenta todavía no existe en ${networkLabel(network)}. Créala y fondéala antes de continuar.`;
+    case "no_usdc_trustline": return `La cuenta existe pero no puede recibir USDC: le falta la línea de confianza (trustline) al USDC de ${network === PUBNET ? "la red principal" : "testnet"}.`;
+    case "horizon_unavailable": return "No se pudo consultar la red Stellar en este momento. Vuelve a intentarlo en unos minutos.";
+  }
+}
 
-/** Parses what the form posted; values are returned as typed plus the messages to show next to each field. */
-export async function validateSetupForm(body: Record<string, unknown>, checkRecipient: RecipientChecker): Promise<{ form: SetupForm; errors: SetupFormErrors }> {
+/**
+ * Parses what the form posted; values are returned as typed plus the messages to show next to each field.
+ * The address is checked on the store's current network. The form has no network field: only the operator
+ * moves a store between networks (npm run merchant -- network).
+ */
+export async function validateSetupForm(body: Record<string, unknown>, checkRecipient: RecipientChecker, network: StellarNetwork = TESTNET): Promise<{ form: SetupForm; errors: SetupFormErrors }> {
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   const amount = (value: unknown) => { const raw = text(value).replace(",", "."); return /^\d+(\.\d{1,7})?$/.test(raw) ? Number(raw) : Number.NaN; };
   const form: SetupForm = { name: text(body.name), stellarRecipient: text(body.stellarRecipient), maxOrderUsdc: amount(body.maxOrderUsdc), maxDayUsdc: amount(body.maxDayUsdc) };
@@ -77,8 +97,8 @@ export async function validateSetupForm(body: Record<string, unknown>, checkReci
   if (!cap(form.maxOrderUsdc)) errors.maxOrderUsdc = "Escribe un monto en USDC mayor que cero, sólo con números.";
   if (!cap(form.maxDayUsdc)) errors.maxDayUsdc = "Escribe un monto en USDC mayor que cero, sólo con números.";
   else if (cap(form.maxOrderUsdc) && form.maxDayUsdc < form.maxOrderUsdc) errors.maxDayUsdc = "El tope por día no puede ser menor que el tope por orden.";
-  const recipient = await checkRecipient(form.stellarRecipient);
-  if (!recipient.ok) errors.stellarRecipient = RECIPIENT_MESSAGES[recipient.reason];
+  const recipient = await checkRecipient(form.stellarRecipient, network);
+  if (!recipient.ok) errors.stellarRecipient = recipientMessage(recipient.reason, network);
   return { form, errors };
 }
 
@@ -107,6 +127,7 @@ export function setupMessagePage(title: string, message: string) {
 
 export function setupFormPage(input: { token: string; merchant: MerchantRecord; values?: Partial<Record<keyof SetupForm, string>>; errors?: SetupFormErrors }) {
   const { merchant, errors = {} } = input;
+  const network = isStellarNetwork(merchant.network) ? merchant.network : TESTNET;
   const current = {
     name: input.values?.name ?? merchant.name,
     stellarRecipient: input.values?.stellarRecipient ?? merchant.stellarRecipient,
@@ -123,7 +144,7 @@ export function setupFormPage(input: { token: string; merchant: MerchantRecord; 
     <form method="post" action="${SHOPIFY_SETUP_PATH}" autocomplete="off">
       <input type="hidden" name="token" value="${escapeHtml(input.token)}">
       ${field("name", "Nombre de la tienda", "Como quieres que aparezca para los agentes compradores.", 'maxlength="80"')}
-      ${field("stellarRecipient", "Dirección Stellar que recibe los pagos", "La clave pública de tu cuenta (empieza con G). Debe existir en Stellar testnet y tener trustline a USDC. Nunca pegues aquí una clave secreta (las que empiezan con S).", 'maxlength="56" spellcheck="false"')}
+      ${field("stellarRecipient", "Dirección Stellar que recibe los pagos", `La clave pública de tu cuenta (empieza con G). Debe existir en ${networkLabel(network)} y tener trustline a USDC. Nunca pegues aquí una clave secreta (las que empiezan con S).`, 'maxlength="56" spellcheck="false"')}
       ${field("maxOrderUsdc", "Tope por orden (USDC)", "Ninguna compra por este canal podrá superar este monto.", 'inputmode="decimal"')}
       ${field("maxDayUsdc", "Tope por día (USDC)", "Suma máxima de todas las compras de un día (el día cambia a las 00:00 UTC).", 'inputmode="decimal"')}
       <button type="submit" style="margin-top:1.6rem;padding:.65rem 1.2rem;font:inherit;font-weight:600;color:#fff;background:#b4532a;border:0;border-radius:6px;cursor:pointer">Guardar y activar</button>
