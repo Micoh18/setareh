@@ -898,10 +898,12 @@ el significado operativo de cada uno.
 ## Límites deliberados del MVP
 
 - Un comercio piloto por configuración.
-- Sólo `USDC` en `stellar:testnet`.
+- Sólo `USDC`. Cada tienda tiene su red y cada quote guarda la suya; todas las
+  tiendas están en `stellar:testnet`. `stellar:pubnet` existe en el código,
+  apagado y con topes duros ([red por tienda y kill-switch](/operaciones/red-y-kill-switch/)).
 - Quotes de duración y máximo USDC configurables.
 - Despacho fijo opcional; no hay cotización dinámica de tarifas Shopify.
-- No hay mainnet, devolución automática, custodia de wallets ni autenticación
+- No hay pagos en mainnet, devolución automática, custodia de wallets ni autenticación
   pública de la API lista para producción.
 
 ## Conectar un comercio Shopify
@@ -1399,17 +1401,23 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
    `agent.env` ni archivos SQLite.
 4. Verifica:
    - `GET https://api.setareh.site/health` devuelve `200` con `ok: true`,
-     `service: setareh` y `network: stellar:testnet`.
+     `service: setareh` y `network: stellar:testnet` (la red con que empiezan
+     las tiendas). `networks["stellar:pubnet"].lock` dice `closed` mientras no se
+     haya abierto el cerrojo a propósito, y `stores` lista la red de cada tienda
+     activa.
    - `http://` redirige a `https://` con `301`.
    - El log de arranque indica el modo de autenticación Shopify esperado y si
      las rutas de instalación OAuth están habilitadas.
 5. Ejecuta el preflight dentro de la instancia desplegada:
-   `node dist/doctor.js --verify`. Debe listar cada tienda con su estado y,
-   para las activas, confirmar conexión Shopify, scopes, cuenta de cobro con
-   trustline a USDC y topes definidos; además, el estado de la instalación
-   OAuth y la capacidad `exact` del facilitador en `stellar:testnet`.
-   `node dist/merchant.js list` muestra las tiendas y cuántas claves de agente
-   activas tiene cada una; `node dist/agent-key.js create --merchant <id>
+   `node dist/doctor.js --verify`. Debe listar cada tienda con su estado y su
+   red y, para las activas, confirmar conexión Shopify, scopes, cuenta de cobro
+   con trustline al USDC **de la red de la tienda** y topes definidos; además, el
+   estado de la instalación OAuth, el estado del cerrojo de pubnet (`pubnet`) y,
+   por cada red en uso (`networks`), la capacidad `exact` del facilitador y que
+   el RPC y el Horizon de esa red responden. Con el cerrojo abierto revisa pubnet
+   aunque ninguna tienda la use todavía.
+   `node dist/merchant.js list` muestra las tiendas, su red, el cerrojo y
+   cuántas claves de agente activas tiene cada una; `node dist/agent-key.js create --merchant <id>
    --label "<quién>"` emite una clave. Una release que activa las claves deja
    sin acceso a todo agente que aún no tenga la suya: emítelas en el mismo
    momento del despliegue.
@@ -1428,6 +1436,9 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
    proveedor y vuelve a desplegar; nunca lo pegues en el repositorio.
 7. Para volver atrás, redepliega la imagen de la release anterior. El volumen
    no se toca.
+8. Para sacar una tienda de pubnet no hace falta desplegar:
+   `node dist/merchant.js network <merchantId> testnet` actúa al instante. Ver
+   [Red por tienda y kill-switch](/operaciones/red-y-kill-switch/).
 
 ## Rotación de credenciales
 
@@ -1446,6 +1457,7 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
 - [ ] Una sola instancia, con volumen montado y reinicio sin pérdida de datos.
 - [ ] HTTPS válido, redirección desde HTTP y `GET /health` público.
 - [ ] Preflight `--verify` en verde dentro de la instancia.
+- [ ] `SETAREH_PUBNET` ausente, salvo una activación de pubnet aprobada por escrito.
 - [ ] Secretos sólo en el gestor del proveedor; ninguno en Git, logs ni docs.
 - [ ] CI en verde sobre el commit desplegado y enlace registrado en la evidencia.
 
@@ -1777,6 +1789,149 @@ tienen una explicación en el log (`settlement.worker`, acción `escalated:*`).
 Estas alertas están pensadas para revisión manual periódica. El piloto no
 incluye monitoreo 24/7 ni SLA.
 
+## Red por tienda y kill-switch
+
+URL canónica: /operaciones/red-y-kill-switch/
+
+Cada tienda tiene su red y cada quote guarda la red que tenía su tienda al
+cotizar. Todo lo que pasa después (el `402`, la verificación en Stellar RPC y
+Horizon, el worker, la conciliación) usa la red **del quote**. Por eso un pago
+en vuelo termina en la red en que empezó aunque la tienda cambie.
+
+**Estado actual:** el soporte de `stellar:pubnet` existe en el código, apagado.
+Ninguna tienda está en pubnet y el cerrojo de despliegue está cerrado. No se ha
+hecho ningún pago en mainnet.
+
+## Kill-switch: volver a testnet
+
+Una tienda, al instante, sin confirmación y sin reiniciar:
+
+```bash
+# dentro de la instancia desplegada
+node dist/merchant.js network <merchantId> testnet
+# en local, desde backend/
+npm run merchant -- network <merchantId> testnet
+```
+
+Todas las tiendas a la vez: quita `SETAREH_PUBNET` del entorno (o déjala en
+cualquier valor distinto de `allowed`) y reinicia la instancia. No toca la base:
+las tiendas siguen marcadas en pubnet, pero ninguna puede cotizar ni cobrar ahí
+mientras el cerrojo esté cerrado. Deja configurado `STELLAR_PUBNET_RPC_URL` para
+que los pagos que ya estaban en vuelo se puedan verificar.
+
+Desde el momento del cambio:
+
+| Quote de pubnet en estado… | Qué pasa |
+| --- | --- |
+| `quoted` o `payment_required` (sin pagar) | No se puede pagar. `POST …/pay-and-place` responde `409` `quote_network_disabled`, sin requisitos de pago. El agente debe pedir un quote nuevo, que saldrá en testnet. |
+| `payment_submitted`, `payment_settled`, `payment_unknown`, `creating_shopify_order` (pago en vuelo) | Se termina en pubnet: se verifica en el RPC y el Horizon de pubnet y se crea **una** orden. Lo hace el request en curso o el worker. |
+| `created` | Nada cambia. Un reintento sigue respondiendo `409`. |
+
+Un quote nuevo de esa tienda sale en testnet desde la siguiente request.
+
+### Si la dirección de cobro no existe en testnet
+
+Al volver, el comando comprueba en Horizon de testnet si la dirección de cobro de
+la tienda existe y tiene trustline al USDC de testnet. El cambio de red ocurre
+**antes** de esa comprobación y no depende de ella.
+
+- Si Horizon dice que la cuenta no existe o no tiene trustline: la tienda queda
+  en testnet **y deshabilitada** (`disabled`). No cotiza en ninguna red, para no
+  emitir quotes hacia una cuenta que no puede recibir. La dueña corrige la
+  dirección en su página de configuración (vuelve a abrir la app desde Shopify);
+  al guardar, la tienda queda activa otra vez.
+- Si Horizon no responde: la tienda queda en testnet, activa, y el comando lo
+  advierte (`warning`). Corre `doctor -- --verify` cuando Horizon vuelva.
+
+### Comprobar que funcionó
+
+1. La salida del comando dice `"network": "stellar:testnet"` y cuenta los quotes
+   de pubnet que quedaban: `inFlightStillVerifiedOnPubnet` (se terminarán en
+   pubnet) y `unpaidNowRefused` (ya no se pueden pagar).
+2. `GET /health` → en `stores`, la tienda aparece con `network: stellar:testnet`.
+   Con el cerrojo cerrado, `networks["stellar:pubnet"].lock` es `closed`.
+3. `merchant list` → la tienda está en `stellar:testnet`.
+4. En los logs: `merchant.network_changed` con `action: kill_switch` y el
+   `operator` que lo ejecutó.
+5. `npm run metrics` o `reconcile:stuck` durante los minutos siguientes: los
+   quotes de pubnet en vuelo deben terminar en `created` o en `manual_review`,
+   nunca quedarse en un estado intermedio.
+
+## Los tres cerrojos de pubnet
+
+Una tienda sólo cotiza en pubnet si se cumplen los tres:
+
+1. **Cerrojo de despliegue.** `SETAREH_PUBNET=allowed`, más
+   `STELLAR_PUBNET_RPC_URL` y `X402_PUBNET_FACILITATOR_URL` configurados. Sin
+   ellos ninguna tienda puede estar en pubnet. Si al arrancar hay una tienda
+   marcada en pubnet y el cerrojo está cerrado, esa tienda no cotiza y queda un
+   log `error` `merchant.network_locked`.
+2. **Activación por comando, con confirmación.** Sólo quien opera la instancia
+   puede mover una tienda a pubnet. La página de configuración de la tienda
+   (`/shopify/setup`) no tiene campo de red ni puede cambiarla.
+3. **Topes duros.** En pubnet se aplica el **menor** entre el tope de la tienda
+   y el tope duro: **5 USDC por orden y 20 USDC por día (UTC)**. Están en el
+   código (`PUBNET_HARD_CAPS` en `backend/src/networks.ts`); subirlos exige un
+   cambio de código revisado. El total diario de pubnet cuenta sólo quotes de
+   pubnet: los de testnet no tienen valor y no lo llenan.
+
+Un pedido que supera un tope responde `402` sin requisitos de pago y no crea
+nada en Shopify, igual que con los topes propios de la tienda.
+
+## Activar pubnet en una tienda
+
+No se hace sin la aprobación escrita del revisor de seguridad. Antes del primer
+pago real, el kill-switch se prueba sobre esa misma tienda (paso 5).
+
+1. Configura el entorno y reinicia:
+   - `SETAREH_PUBNET=allowed`
+   - `STELLAR_PUBNET_RPC_URL`: un RPC Soroban de la red principal. SDF no opera
+     uno público; elige uno de la
+     [lista de proveedores](https://developers.stellar.org/docs/data/apis/rpc/providers).
+   - `X402_PUBNET_FACILITATOR_URL`: un facilitador que anuncie `exact` en
+     `stellar:pubnet` en su `/supported`. El facilitador por defecto
+     (`x402.org`) sólo anuncia testnet.
+   - `X402_PUBNET_FACILITATOR_API_KEY`, si ese facilitador la exige (va como
+     secreto en el gestor del proveedor).
+   - `STELLAR_PUBNET_HORIZON_URL` sólo si no usarás el Horizon público de SDF.
+2. `node dist/doctor.js --verify`: con el cerrojo abierto revisa también el
+   facilitador, el RPC y el Horizon de pubnet. Debe terminar con `ok: true`.
+3. La dueña de la tienda crea su cuenta en la red principal con trustline al
+   USDC de Circle, y la pone como dirección de cobro en su página de
+   configuración. La página la valida en la red de la tienda; mientras la tienda
+   esté en testnet, la valida en testnet, así que la cuenta tiene que existir en
+   las dos redes.
+4. Mueve la tienda:
+
+   ```bash
+   node dist/merchant.js network <merchantId> pubnet --confirm <merchantId>
+   ```
+
+   Antes de cambiar nada comprueba: cerrojo abierto, configuración completa,
+   tienda activa, cuenta de cobro existente **en pubnet** con trustline al USDC
+   de pubnet, y que el RPC, el Horizon y el facilitador de pubnet responden y
+   dicen ser la red principal. Si algo falla, responde `Refused: …` y la tienda
+   sigue donde estaba. Si todo pasa, deja un log `warn`
+   `merchant.network_changed` con `action: activate`, quién y cuándo, e imprime
+   los topes que se aplicarán.
+5. Prueba el kill-switch sobre esa tienda (`network <merchantId> testnet`),
+   comprueba que funcionó y vuelve a activarla.
+
+Quién: el campo `operator` del log sale de `SETAREH_OPERATOR` si está definida,
+o del usuario del sistema que corrió el comando. Defínela con tu nombre antes de
+operar en producción.
+
+## Lo que ve el agente
+
+- El quote, el `402` y `get_order_status` dicen la red (`network`) y llevan
+  `valueNotice`: `"USDC de testnet, sin valor"` o `"USDC real"`. Un `402` nombra
+  una sola red: la del quote.
+- El agente comprador de referencia firma sólo en la red que permite su
+  `agent.env`: testnet salvo `AGENT_NETWORK=stellar:pubnet`. Por defecto rechaza
+  un quote de pubnet antes de firmar y explica por qué. Para firmar en pubnet
+  necesita además `AGENT_STELLAR_RPC_URL`. Ver
+  [Configuración](/referencia/configuracion/#wallet-del-agente).
+
 ## Primeros pasos
 
 URL canónica: /primeros-pasos/
@@ -1913,11 +2068,16 @@ Hay dos maneras de registrar una tienda:
   y sus topes (ver [Conectar un comercio](/comercios/shopify/)). Nadie del
   equipo de Setareh los escribe, y el entorno no los sobrescribe después.
 
-`npm run merchant -- list` muestra las tiendas registradas; `limits`, `disable`
-y `enable` cambian topes o pausan una tienda, y `rename` cambia el nombre que
-ven los agentes. La dirección de cobro no se puede cambiar desde ese comando.
-En la tienda del entorno, un nombre puesto con `rename` prevalece sobre
-`SETAREH_MERCHANT_NAME` desde ese momento.
+`npm run merchant -- list` muestra las tiendas registradas, su red y el estado
+del cerrojo de pubnet; `limits`, `disable` y `enable` cambian topes o pausan una
+tienda; `rename` cambia el nombre que ven los agentes, y `network` la mueve de
+red (ver [Red por tienda y kill-switch](/operaciones/red-y-kill-switch/)). La
+dirección de cobro no se puede cambiar desde ese comando, y la red no se puede
+cambiar desde la página de configuración de la tienda. En la tienda del entorno,
+un nombre puesto con `rename` prevalece sobre `SETAREH_MERCHANT_NAME` desde ese
+momento.
+
+Cada tienda tiene su red. Toda tienda empieza en `stellar:testnet`.
 
 ## Agentes
 
@@ -1971,13 +2131,31 @@ cantidad, dirección, despacho o presupuesto, descarta el quote y crea otro.
 
 | Variable | Requerida | Propósito |
 | --- | --- | --- |
-| `STELLAR_NETWORK` | Sí | Debe ser `stellar:testnet` en este MVP. |
+| `STELLAR_NETWORK` | No | Debe ser `stellar:testnet` (o faltar). Es la red con que empieza toda tienda; pubnet nunca se activa para todo el proceso, sino por tienda. |
 | `STELLAR_PAYMENT_ASSET` | Sí | Debe ser `USDC`. |
 | `STELLAR_MERCHANT_ADDRESS` | Sí | Dirección pública Stellar receptora de la tienda del entorno; Setareh valida su formato. |
-| `X402_FACILITATOR_URL` | No | URL del facilitador; por defecto `https://x402.org/facilitator`. |
-| `STELLAR_RPC_URL` | No | RPC Soroban que usa `reconcile:payment`; por defecto el RPC público de testnet. |
+| `X402_FACILITATOR_URL` | No | Facilitador de testnet; por defecto `https://x402.org/facilitator`. |
+| `STELLAR_RPC_URL` | No | RPC Soroban de testnet que verifica y concilia los pagos de testnet; por defecto el RPC público de testnet. |
+| `STELLAR_HORIZON_URL` | No | Horizon de testnet, segundo lector de cada pago y verificación de cuentas de cobro; por defecto el público de testnet. |
 | `PORT` | No | Puerto de la superficie HTTP, normalmente `4020`. |
 | `SETAREH_TRANSPORT` | No | `stdio` para MCP local, `http` para un contenedor desplegado o `both` para desarrollo. Sin valor, infiere `stdio` sin `PORT` y `both` con `PORT`. |
+
+### `stellar:pubnet` (apagado por defecto)
+
+Ninguna tienda puede estar en pubnet sin estas variables. Ver
+[Red por tienda y kill-switch](/operaciones/red-y-kill-switch/).
+
+| Variable | Requerida para pubnet | Propósito |
+| --- | --- | --- |
+| `SETAREH_PUBNET` | Sí | Cerrojo de despliegue. Sólo el valor `allowed` lo abre; sin ella (o con otro valor) ninguna tienda cotiza ni cobra en pubnet. Quitarla y reiniciar es el kill-switch global. |
+| `STELLAR_PUBNET_RPC_URL` | Sí | RPC Soroban de la red principal. Sin valor por defecto: SDF no opera uno público. Déjalo configurado aunque cierres el cerrojo, para verificar pagos que estaban en vuelo. |
+| `STELLAR_PUBNET_HORIZON_URL` | No | Horizon de la red principal; por defecto `https://horizon.stellar.org`. |
+| `X402_PUBNET_FACILITATOR_URL` | Sí | Facilitador que anuncie `exact` en `stellar:pubnet`. Sin valor por defecto: el de `x402.org` sólo anuncia testnet. |
+| `X402_PUBNET_FACILITATOR_API_KEY` | Si el facilitador la exige | Se envía como `Authorization: Bearer` en `verify`, `settle` y `supported`. Es un secreto: va en el gestor del proveedor. |
+| `SETAREH_OPERATOR` | No | Nombre que queda en el log de quien cambió la red de una tienda; por defecto, el usuario del sistema. |
+
+En pubnet se aplica el menor entre el tope de la tienda y el tope duro de
+**5 USDC por orden y 20 USDC por día**, fijado en el código.
 
 ## Contenedor HTTP
 
@@ -2010,8 +2188,11 @@ servidor.
 | --- | --- |
 | `SETAREH_API_URL` | Base URL HTTP que llamará el cliente de demo. |
 | `SETAREH_AGENT_KEY` | Clave de agente que entrega el equipo de Setareh; identifica al agente ante la API y define en qué tienda compra. No es la clave de la wallet. |
-| `AGENT_STELLAR_PRIVATE_KEY` | Clave privada testnet; jamás llega a Setareh. |
+| `AGENT_STELLAR_PRIVATE_KEY` | Clave privada de la wallet; jamás llega a Setareh. |
 | `AGENT_MAX_USDC` | Límite local que la wallet permite gastar. |
+| `AGENT_NETWORK` | Única red en que la wallet firma. Sin valor: `stellar:testnet`. Sólo `stellar:pubnet` explícito la deja pagar con USDC real; sin eso rechaza un quote de pubnet antes de firmar. |
+| `AGENT_STELLAR_RPC_URL` | RPC de la red principal; obligatorio para firmar en pubnet. |
+| `AGENT_HORIZON_URL` | Horizon para `check_setup` y `verify_payment`; por defecto el público de la red de `AGENT_NETWORK`. |
 
 El cliente de referencia rechaza una red, activo o importe que no cumpla estas
 restricciones antes de firmar. Mantén `AGENT_MAX_USDC` igual o por debajo del
@@ -2026,8 +2207,8 @@ Con `PORT=4020`, Setareh expone estos endpoints HTTP:
 
 | Método | Ruta | Uso |
 | --- | --- | --- |
-| `GET` | `/health` | Comprobación de vida, red configurada y si la API exige claves de agente. |
-| `GET` | `/v1/merchants/:merchantId` | Nombre, estado, red y topes de la tienda de la clave. |
+| `GET` | `/health` | Comprobación de vida, estado del cerrojo de `stellar:pubnet`, red de cada tienda activa (por nombre comercial) y si la API exige claves de agente. |
+| `GET` | `/v1/merchants/:merchantId` | Nombre, estado, red (`payment.network`, `payment.valueNotice`) y topes que se aplican a la tienda de la clave. |
 | `GET` | `/v1/catalog?query=&limit=` | Catálogo de variantes activas. |
 | `GET` | `/v1/availability/:variantId?quantity=` | Stock reconsultado de una variante. |
 | `POST` | `/v1/quotes` | Crear quote confirmado. |
@@ -2070,7 +2251,9 @@ del tope por día, responde `402` con `order_limit_exceeded` o
 `daily_limit_exceeded` (ver [Errores esperados](#errores-esperados)).
 
 Si cabe, crea un draft en Shopify y responde `201` con un `quoteId`, totales,
-vencimiento y requisitos del pago. Trátalo como un valor sensible operativo:
+vencimiento y requisitos del pago. `payment.network` es la red de la tienda en
+ese momento y queda fija en el quote; `payment.valueNotice` la dice en palabras:
+`"USDC de testnet, sin valor"` o `"USDC real"`. Trátalo como un valor sensible operativo:
 no lo publiques con datos de dirección o correo.
 
 ## Pagar `pay-and-place`
@@ -2088,8 +2271,9 @@ Setareh responde `402 Payment Required` con requisitos de x402. El
 destinatario (`payTo`) es la dirección de la tienda del quote. La wallet debe
 leerlos antes de firmar y verificar como mínimo:
 
-- red `stellar:testnet`;
-- activo USDC testnet correcto;
+- red: la del quote (`stellar:testnet` salvo que su tienda esté en
+  `stellar:pubnet`) y una que la wallet acepte;
+- activo: el USDC de esa red;
 - destinatario igual al del quote;
 - importe exacto y dentro de su límite local;
 - quote aún vigente.
@@ -2127,7 +2311,8 @@ quote de 10 USDC, decodificada:
 | --- | --- |
 | `scheme` | Siempre `exact`: el monto no se negocia. |
 | `amount` | Total del quote en unidades de 7 decimales (`100000000` = 10 USDC). |
-| `asset` | Contrato del USDC de testnet (Stellar Asset Contract). |
+| `network` | La red del quote. Cada `402` nombra una sola. |
+| `asset` | Contrato del USDC de esa red (Stellar Asset Contract). |
 | `payTo` | Dirección de la tienda dueña del quote. |
 | `extra.paymentFlow` | `upfront`: el pago se liquida antes de crear la orden. |
 | `extra.areFeesSponsored` | Lo declara el facilitador configurado; con el público, `true`. |
@@ -2149,8 +2334,11 @@ y sólo entonces intenta completar el draft Shopify una vez.
 La guía oficial de Stellar para x402 también indica inspeccionar el header
 `payment-required` antes de pagar. [Pay for APIs with x402](https://developers.stellar.org/docs/tools/cli/agent-cli/guides/pay-for-apis-x402/)
 
-Setareh restringe el MVP al identificador canónico de USDC testnet que provee
-`@x402/stellar`. El facilitador participa en el camino de pago: elegirlo es una
+Setareh acepta sólo el identificador canónico de USDC que provee
+`@x402/stellar` para la red del quote. Un hash de otra red nunca completa un
+quote, en ninguna dirección: si el facilitador informa otra red, el quote queda
+en `manual_review` sin registrar el pago, y la verificación lee sólo el RPC y el
+Horizon de la red del quote. Ver [red por tienda y kill-switch](/operaciones/red-y-kill-switch/). El facilitador participa en el camino de pago: elegirlo es una
 decisión de confianza y debe revisarse antes de cualquier uso fuera del demo.
 
 ## Errores esperados
@@ -2159,10 +2347,10 @@ decisión de confianza y debe revisarse antes de cualquier uso fuera del demo.
 | --- | --- |
 | `400` | Cuerpo o dirección no cumple el esquema. |
 | `401` | Falta la clave de agente, no es válida o fue revocada (`invalid_agent_key`), o no corresponde a esa tienda, quote u orden (`agent_key_wrong_merchant`). |
-| `402` sin cabecera `PAYMENT-REQUIRED` | Tope de la tienda: `order_limit_exceeded` o `daily_limit_exceeded`. No es un desafío de pago; el cuerpo trae `limitUsdc`, `requestedUsdc` y, para el tope diario, `committedUsdc` y `resetsAt`. No se creó quote ni draft. |
+| `402` sin cabecera `PAYMENT-REQUIRED` | Tope de la tienda: `order_limit_exceeded` o `daily_limit_exceeded`. No es un desafío de pago; el cuerpo trae `limitUsdc`, `requestedUsdc`, `network` y, para el tope diario, `committedUsdc` y `resetsAt`. En `stellar:pubnet` `limitUsdc` es el menor entre el tope de la tienda y el tope duro (5 por orden, 20 por día) y el cuerpo trae `hardCapped: true`. No se creó quote ni draft. |
 | `402` con cabecera `PAYMENT-REQUIRED` | Desafío x402 de `pay-and-place`. |
 | `404` | Merchant, quote, variante u orden no existe. |
-| `409` | Quote vencido, ya pagado o no pagable, un pago del mismo quote en curso (`payment_in_progress`), stock no disponible, o tienda que no acepta compras (`merchant_not_enabled`). |
+| `409` | Quote vencido, ya pagado o no pagable, un pago del mismo quote en curso (`payment_in_progress`), stock no disponible, tienda que no acepta compras (`merchant_not_enabled`), tienda en una red que esta instancia no tiene abierta (`network_not_available`), o quote de una red que su tienda ya no acepta (`quote_network_disabled`, tras el kill-switch: no trae requisitos de pago y no se cobró nada; pide un quote nuevo). |
 | `429` | Límite de quotes por clave o por tienda, o demasiados intentos sin clave válida. Trae `Retry-After`. |
 | `500` | Error inesperado; no reintentes un pago a ciegas. Consulta estado y concilia. |
 
@@ -2182,6 +2370,8 @@ Desde el 20 de octubre de 2026 la API del piloto está publicada en
   responde `429` con `Retry-After`.
 - Los agentes se identifican con una clave ligada a una tienda. No hay WAF.
   Sigue siendo un entorno de piloto en `stellar:testnet`; no acepta dinero real.
+  El soporte de `stellar:pubnet` existe en el código, apagado: ninguna tienda
+  está en pubnet.
 
 Durante el desarrollo local, mantén la API en loopback (`127.0.0.1`).
 
@@ -2254,7 +2444,9 @@ Crea un draft order, fija los importes y devuelve el `quoteId`.
 
 Sólo úsala luego de que la persona haya confirmado que quiere cotizar esos
 datos. La respuesta contiene total Shopify, total USDC, destinatario, tasa,
-vencimiento y estado `quoted`.
+vencimiento, estado `quoted` y la red del quote: `payment.network` (la de la
+tienda al cotizar, fija desde ese momento) y `payment.valueNotice`
+(`"USDC de testnet, sin valor"` o `"USDC real"`).
 
 ## `pay_and_place_order`
 
@@ -2266,8 +2458,11 @@ privada a Setareh.
 ```
 
 Antes de invocarla, muestra el resumen de la compra y obtén una confirmación
-inequívoca. El endpoint resultante devolverá un desafío `402` y sólo completará
-la orden cuando el settlement sea válido. Revisa [Checkout para agentes](/agentes/checkout/).
+inequívoca. La respuesta repite la red del quote y su `valueNotice`. El endpoint
+resultante devolverá un desafío `402` en esa red y sólo completará la orden
+cuando el settlement sea válido. Un quote de una red que su tienda ya no acepta
+(después del [kill-switch](/operaciones/red-y-kill-switch/)) responde
+`quote_network_disabled` sin requisitos de pago. Revisa [Checkout para agentes](/agentes/checkout/).
 
 ## `get_order_status`
 
@@ -2302,12 +2497,12 @@ cwd = "C:/ruta/a/setareh"
 
 | Herramienta | Qué hace |
 | --- | --- |
-| `check_setup` | Verifica Node, `agent.env`, la API y la wallet (cuenta, XLM, trustline y saldo USDC) sin firmar nada |
+| `check_setup` | Verifica Node, `agent.env`, la API y la wallet (cuenta, XLM, trustline y saldo USDC) en la red configurada, sin firmar nada. Con `AGENT_NETWORK=stellar:pubnet` lo dice ("USDC real") y exige `AGENT_STELLAR_RPC_URL` |
 | `search_catalog`, `check_availability` | Igual que las del comercio, vía `GET /v1/catalog` y `GET /v1/availability/:variantId` |
 | `create_quote` | `POST /v1/quotes` con un `X-Request-Id` propio (`requestId` opcional) que vuelve en la respuesta |
-| `pay_and_place_order` | Paga de verdad: pide el `402`, verifica red, activo y `AGENT_MAX_USDC`, firma y crea la orden. Un quote ya pagado devuelve `rejected_before_payment` con `409` sin firmar, más un campo `meaning` en español que explica el rechazo |
+| `pay_and_place_order` | Paga de verdad: pide el `402`, verifica red, activo y `AGENT_MAX_USDC`, firma y crea la orden. Firma sólo en la red de `agent.env` (testnet salvo `AGENT_NETWORK=stellar:pubnet`): un quote de otra red devuelve `refused_locally` sin firmar, con un `meaning` que explica que pubnet es USDC real. Un quote ya pagado devuelve `rejected_before_payment` con `409` sin firmar, más un campo `meaning` en español que explica el rechazo |
 | `get_order_status` | `GET /v1/orders/:quoteId` |
-| `verify_payment` | Consulta pública del hash en Horizon testnet |
+| `verify_payment` | Consulta pública del hash en el Horizon de la red de la wallet (testnet por defecto) |
 
 El servidor declara además `instructions` MCP: un guion del piloto que el
 cliente entrega al modelo al conectar. Ahí vive la traducción de lo que dice
@@ -2895,8 +3090,14 @@ genera únicamente desde `Docs/`.
 Setareh no es todavía un servicio de producción. Identifica a los agentes con
 claves emitidas a mano y separa las tiendas por clave, pero no incluye cuentas
 de usuario, autoservicio de claves, rate limiting más allá de la creación de quotes y de los intentos sin clave, gestión de secretos, webhooks de
-Shopify distintos de la desinstalación, monitoreo centralizado, reembolsos automáticos, soporte mainnet ni
+Shopify distintos de la desinstalación, monitoreo centralizado, reembolsos automáticos ni
 políticas avanzadas por colección o zona.
+
+El soporte de `stellar:pubnet` (mainnet) existe en el código, apagado: exige
+abrir un cerrojo de despliegue, activar cada tienda con un comando confirmado, y
+aplica topes duros de 5 USDC por orden y 20 USDC por día. Ninguna tienda está
+activa en pubnet y no se ha hecho ningún pago en mainnet. Ver
+[Red por tienda y kill-switch](/operaciones/red-y-kill-switch/).
 
 No publiques el HTTP local directamente. Una exposición productiva requiere,
 como mínimo, HTTPS, control de acceso, WAF/rate limiting, almacenamiento de

@@ -1,4 +1,5 @@
-import { Asset, Networks } from "@stellar/stellar-sdk";
+import { Asset } from "@stellar/stellar-sdk";
+import { TESTNET, passphraseFor, type StellarNetwork } from "./networks.js";
 import { usdcUnits, type ExpectedSettlement, type SettlementLookup } from "./stellar-settlement.js";
 
 /**
@@ -53,11 +54,14 @@ export function createHorizonClient(baseUrl: string, fetchImpl: FetchLike = fetc
   };
 }
 
-/** The Stellar Asset Contract address of a classic asset, so Horizon's code/issuer can be compared with an x402 asset address. */
-function contractAddressOf(change: HorizonBalanceChange): string | undefined {
-  if (change.assetType === "native") return Asset.native().contractId(Networks.TESTNET);
+/**
+ * The Stellar Asset Contract address of a classic asset on a network, so Horizon's code/issuer can be compared
+ * with an x402 asset address. The same code and issuer give a different contract on each network.
+ */
+function contractAddressOf(change: HorizonBalanceChange, network: StellarNetwork): string | undefined {
+  if (change.assetType === "native") return Asset.native().contractId(passphraseFor(network));
   if (!change.assetCode || !change.assetIssuer) return undefined;
-  try { return new Asset(change.assetCode, change.assetIssuer).contractId(Networks.TESTNET); } catch { return undefined; }
+  try { return new Asset(change.assetCode, change.assetIssuer).contractId(passphraseFor(network)); } catch { return undefined; }
 }
 
 /**
@@ -69,7 +73,7 @@ export async function lookupTransactionOnHorizon(horizon: HorizonApi, hash: stri
   if (!transaction) return { found: false, reason: "not_found" };
   if (!transaction.successful) return { found: false, reason: "transaction_failed" };
   const changes = await horizon.balanceChanges(hash);
-  const paid = changes.some((change) => change.type === "transfer" && contractAddressOf(change) === expected.asset && change.to === expected.payTo
+  const paid = changes.some((change) => change.type === "transfer" && contractAddressOf(change, expected.network ?? TESTNET) === expected.asset && change.to === expected.payTo
     && usdcUnits(change.amount) === expected.amount && (!expected.payer || change.from === expected.payer));
   return paid ? { found: true, transactionHash: hash, ledger: transaction.ledger } : { found: false, reason: "mismatch" };
 }

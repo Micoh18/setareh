@@ -14,7 +14,8 @@ export type ReconciliationVerdict =
   | { verdict: "needs_operator"; reason: string };
 
 export type ReconciliationInput = {
-  quote: QuoteRecord;
+  /** Only the amount is read: the network and asset come in `asset`, from the quote's own network. */
+  quote: Pick<QuoteRecord, "totalUsdc">;
   attempt: PaymentAttemptRecord;
   asset: string;
   payTo: string;

@@ -60,11 +60,16 @@ Hay dos maneras de registrar una tienda:
   y sus topes (ver [Conectar un comercio](/comercios/shopify/)). Nadie del
   equipo de Setareh los escribe, y el entorno no los sobrescribe después.
 
-`npm run merchant -- list` muestra las tiendas registradas; `limits`, `disable`
-y `enable` cambian topes o pausan una tienda, y `rename` cambia el nombre que
-ven los agentes. La dirección de cobro no se puede cambiar desde ese comando.
-En la tienda del entorno, un nombre puesto con `rename` prevalece sobre
-`SETAREH_MERCHANT_NAME` desde ese momento.
+`npm run merchant -- list` muestra las tiendas registradas, su red y el estado
+del cerrojo de pubnet; `limits`, `disable` y `enable` cambian topes o pausan una
+tienda; `rename` cambia el nombre que ven los agentes, y `network` la mueve de
+red (ver [Red por tienda y kill-switch](/operaciones/red-y-kill-switch/)). La
+dirección de cobro no se puede cambiar desde ese comando, y la red no se puede
+cambiar desde la página de configuración de la tienda. En la tienda del entorno,
+un nombre puesto con `rename` prevalece sobre `SETAREH_MERCHANT_NAME` desde ese
+momento.
+
+Cada tienda tiene su red. Toda tienda empieza en `stellar:testnet`.
 
 ## Agentes
 
@@ -118,13 +123,31 @@ cantidad, dirección, despacho o presupuesto, descarta el quote y crea otro.
 
 | Variable | Requerida | Propósito |
 | --- | --- | --- |
-| `STELLAR_NETWORK` | Sí | Debe ser `stellar:testnet` en este MVP. |
+| `STELLAR_NETWORK` | No | Debe ser `stellar:testnet` (o faltar). Es la red con que empieza toda tienda; pubnet nunca se activa para todo el proceso, sino por tienda. |
 | `STELLAR_PAYMENT_ASSET` | Sí | Debe ser `USDC`. |
 | `STELLAR_MERCHANT_ADDRESS` | Sí | Dirección pública Stellar receptora de la tienda del entorno; Setareh valida su formato. |
-| `X402_FACILITATOR_URL` | No | URL del facilitador; por defecto `https://x402.org/facilitator`. |
-| `STELLAR_RPC_URL` | No | RPC Soroban que usa `reconcile:payment`; por defecto el RPC público de testnet. |
+| `X402_FACILITATOR_URL` | No | Facilitador de testnet; por defecto `https://x402.org/facilitator`. |
+| `STELLAR_RPC_URL` | No | RPC Soroban de testnet que verifica y concilia los pagos de testnet; por defecto el RPC público de testnet. |
+| `STELLAR_HORIZON_URL` | No | Horizon de testnet, segundo lector de cada pago y verificación de cuentas de cobro; por defecto el público de testnet. |
 | `PORT` | No | Puerto de la superficie HTTP, normalmente `4020`. |
 | `SETAREH_TRANSPORT` | No | `stdio` para MCP local, `http` para un contenedor desplegado o `both` para desarrollo. Sin valor, infiere `stdio` sin `PORT` y `both` con `PORT`. |
+
+### `stellar:pubnet` (apagado por defecto)
+
+Ninguna tienda puede estar en pubnet sin estas variables. Ver
+[Red por tienda y kill-switch](/operaciones/red-y-kill-switch/).
+
+| Variable | Requerida para pubnet | Propósito |
+| --- | --- | --- |
+| `SETAREH_PUBNET` | Sí | Cerrojo de despliegue. Sólo el valor `allowed` lo abre; sin ella (o con otro valor) ninguna tienda cotiza ni cobra en pubnet. Quitarla y reiniciar es el kill-switch global. |
+| `STELLAR_PUBNET_RPC_URL` | Sí | RPC Soroban de la red principal. Sin valor por defecto: SDF no opera uno público. Déjalo configurado aunque cierres el cerrojo, para verificar pagos que estaban en vuelo. |
+| `STELLAR_PUBNET_HORIZON_URL` | No | Horizon de la red principal; por defecto `https://horizon.stellar.org`. |
+| `X402_PUBNET_FACILITATOR_URL` | Sí | Facilitador que anuncie `exact` en `stellar:pubnet`. Sin valor por defecto: el de `x402.org` sólo anuncia testnet. |
+| `X402_PUBNET_FACILITATOR_API_KEY` | Si el facilitador la exige | Se envía como `Authorization: Bearer` en `verify`, `settle` y `supported`. Es un secreto: va en el gestor del proveedor. |
+| `SETAREH_OPERATOR` | No | Nombre que queda en el log de quien cambió la red de una tienda; por defecto, el usuario del sistema. |
+
+En pubnet se aplica el menor entre el tope de la tienda y el tope duro de
+**5 USDC por orden y 20 USDC por día**, fijado en el código.
 
 ## Contenedor HTTP
 
@@ -157,8 +180,11 @@ servidor.
 | --- | --- |
 | `SETAREH_API_URL` | Base URL HTTP que llamará el cliente de demo. |
 | `SETAREH_AGENT_KEY` | Clave de agente que entrega el equipo de Setareh; identifica al agente ante la API y define en qué tienda compra. No es la clave de la wallet. |
-| `AGENT_STELLAR_PRIVATE_KEY` | Clave privada testnet; jamás llega a Setareh. |
+| `AGENT_STELLAR_PRIVATE_KEY` | Clave privada de la wallet; jamás llega a Setareh. |
 | `AGENT_MAX_USDC` | Límite local que la wallet permite gastar. |
+| `AGENT_NETWORK` | Única red en que la wallet firma. Sin valor: `stellar:testnet`. Sólo `stellar:pubnet` explícito la deja pagar con USDC real; sin eso rechaza un quote de pubnet antes de firmar. |
+| `AGENT_STELLAR_RPC_URL` | RPC de la red principal; obligatorio para firmar en pubnet. |
+| `AGENT_HORIZON_URL` | Horizon para `check_setup` y `verify_payment`; por defecto el público de la red de `AGENT_NETWORK`. |
 
 El cliente de referencia rechaza una red, activo o importe que no cumpla estas
 restricciones antes de firmar. Mantén `AGENT_MAX_USDC` igual o por debajo del

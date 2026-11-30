@@ -34,6 +34,8 @@ const ALLOWED_FIELDS = new Set([
   "tool", "shop", "action", "transport", "url", "authMode", "oauthRoutes",
   // merchantId is a store handle; agentKey is only ever the public prefix of an agent key.
   "merchantId", "agentKey",
+  // Who ran an operator command that changes where money goes (SETAREH_OPERATOR or the local user name).
+  "operator",
 ]);
 
 const SCRUBBERS: Array<[RegExp, string]> = [

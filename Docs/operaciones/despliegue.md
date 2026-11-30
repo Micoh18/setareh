@@ -47,17 +47,23 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
    `agent.env` ni archivos SQLite.
 4. Verifica:
    - `GET https://api.setareh.site/health` devuelve `200` con `ok: true`,
-     `service: setareh` y `network: stellar:testnet`.
+     `service: setareh` y `network: stellar:testnet` (la red con que empiezan
+     las tiendas). `networks["stellar:pubnet"].lock` dice `closed` mientras no se
+     haya abierto el cerrojo a propósito, y `stores` lista la red de cada tienda
+     activa.
    - `http://` redirige a `https://` con `301`.
    - El log de arranque indica el modo de autenticación Shopify esperado y si
      las rutas de instalación OAuth están habilitadas.
 5. Ejecuta el preflight dentro de la instancia desplegada:
-   `node dist/doctor.js --verify`. Debe listar cada tienda con su estado y,
-   para las activas, confirmar conexión Shopify, scopes, cuenta de cobro con
-   trustline a USDC y topes definidos; además, el estado de la instalación
-   OAuth y la capacidad `exact` del facilitador en `stellar:testnet`.
-   `node dist/merchant.js list` muestra las tiendas y cuántas claves de agente
-   activas tiene cada una; `node dist/agent-key.js create --merchant <id>
+   `node dist/doctor.js --verify`. Debe listar cada tienda con su estado y su
+   red y, para las activas, confirmar conexión Shopify, scopes, cuenta de cobro
+   con trustline al USDC **de la red de la tienda** y topes definidos; además, el
+   estado de la instalación OAuth, el estado del cerrojo de pubnet (`pubnet`) y,
+   por cada red en uso (`networks`), la capacidad `exact` del facilitador y que
+   el RPC y el Horizon de esa red responden. Con el cerrojo abierto revisa pubnet
+   aunque ninguna tienda la use todavía.
+   `node dist/merchant.js list` muestra las tiendas, su red, el cerrojo y
+   cuántas claves de agente activas tiene cada una; `node dist/agent-key.js create --merchant <id>
    --label "<quién>"` emite una clave. Una release que activa las claves deja
    sin acceso a todo agente que aún no tenga la suya: emítelas en el mismo
    momento del despliegue.
@@ -76,6 +82,9 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
    proveedor y vuelve a desplegar; nunca lo pegues en el repositorio.
 7. Para volver atrás, redepliega la imagen de la release anterior. El volumen
    no se toca.
+8. Para sacar una tienda de pubnet no hace falta desplegar:
+   `node dist/merchant.js network <merchantId> testnet` actúa al instante. Ver
+   [Red por tienda y kill-switch](/operaciones/red-y-kill-switch/).
 
 ## Rotación de credenciales
 
@@ -94,5 +103,6 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
 - [ ] Una sola instancia, con volumen montado y reinicio sin pérdida de datos.
 - [ ] HTTPS válido, redirección desde HTTP y `GET /health` público.
 - [ ] Preflight `--verify` en verde dentro de la instancia.
+- [ ] `SETAREH_PUBNET` ausente, salvo una activación de pubnet aprobada por escrito.
 - [ ] Secretos sólo en el gestor del proveedor; ninguno en Git, logs ni docs.
 - [ ] CI en verde sobre el commit desplegado y enlace registrado en la evidencia.

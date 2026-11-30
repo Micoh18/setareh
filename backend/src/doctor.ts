@@ -2,15 +2,13 @@ import dotenv from "dotenv";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { existsSync } from "node:fs";
-import { CommerceService } from "./commerce.js";
+import { CommerceService, asNetwork } from "./commerce.js";
 import { loadConfig } from "./config.js";
 import { SetarehDatabase } from "./db.js";
-import { rpc } from "@stellar/stellar-sdk";
-import { DEFAULT_TESTNET_HORIZON_URL, DEFAULT_TESTNET_RPC_URL } from "@x402/stellar";
 import { SHOPIFY_REQUIRED_SCOPES, createShopifyRuntime, shopifyAuthMode } from "./shopify-oauth.js";
-import { createRecipientChecker } from "./merchant-setup.js";
-import { createHorizonClient } from "./stellar-horizon.js";
-import { checkProtocol } from "./stellar-preflight.js";
+import { createNetworkRecipientChecker } from "./merchant-setup.js";
+import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missingPubnetSettings, networkOpen, type StellarNetwork } from "./networks.js";
+import { KNOWN_PROTOCOL_VERSION, checkProtocol } from "./stellar-preflight.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
 
@@ -38,27 +36,36 @@ async function main() {
     verifyMode: process.argv.includes("--verify"),
   };
   if (config.agentAuth === "off") report.warning = "SETAREH_AGENT_AUTH=off: /v1 is served without agent keys. Use it only on a local address.";
+  // The deployment lock for real money, and what pubnet would still need. Never the API key itself.
+  report.pubnet = { lock: config.pubnetAllowed ? "open" : "closed", missing: missingPubnetSettings(config), facilitatorApiKeySet: Boolean(config.pubnet?.facilitatorApiKey), hardCaps: PUBNET_HARD_CAPS };
   if (process.argv.includes("--verify")) {
     const database = new SetarehDatabase(config.databasePath);
     const runtime = createShopifyRuntime(database, config.baseUrl);
     // Registers the environment store exactly as the service does at start-up, so the list below is what the service serves.
-    new CommerceService(config, database, runtime.directory);
+    const commerce = new CommerceService(config, database, runtime.directory);
     if (runtime.oauth) report.shopifyInstallation = runtime.oauth.installationStatus(runtime.client.domain);
-    const checkRecipient = createRecipientChecker(config.stellarHorizonUrl ?? DEFAULT_TESTNET_HORIZON_URL);
+    // Each store's payout account is checked on the store's own network (its Horizon, its USDC).
+    const checkRecipient = createNetworkRecipientChecker(config);
+    const networksInUse = new Set<StellarNetwork>([TESTNET]);
     const stores: Array<Record<string, unknown>> = [];
     let failedStores = 0;
     for (const merchant of database.listMerchants()) {
       // One line per store: who it is, whether it can sell, and what was actually verified. Never the payout address itself.
-      const entry: Record<string, unknown> = { merchant: merchant.id, name: merchant.name, shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, configuredBy: merchant.configuredBy, maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc, agentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length };
+      const caps = effectiveCaps(merchant);
+      const entry: Record<string, unknown> = { merchant: merchant.id, name: merchant.name, shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open, configuredBy: merchant.configuredBy, maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc, ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}), agentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length };
       if (merchant.status === "active") {
         try {
+          const network = asNetwork(merchant.network);
+          networksInUse.add(network);
+          const gate = networkOpen(config, network);
+          if (!gate.open) throw new Error(`network: ${gate.detail}`);
           const client = runtime.directory.clientFor(merchant);
           const sample = await client.searchVariants("", 1);
           const scopes = await client.getAccessScopes();
           const missing = SHOPIFY_REQUIRED_SCOPES.filter((scope) => !scopes.includes(scope));
           if (missing.length) throw new Error(`missing Shopify scopes: ${missing.join(", ")}`);
-          const recipient = await checkRecipient(merchant.stellarRecipient);
-          if (!recipient.ok) throw new Error(`payout account: ${recipient.reason}`);
+          const recipient = await checkRecipient(merchant.stellarRecipient, network);
+          if (!recipient.ok) throw new Error(`payout account on ${network}: ${recipient.reason}`);
           if (merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null) throw new Error("caps are not set");
           entry.verified = { shopify: true, sampleVariants: sample.length, requiredScopes: true, payoutAccountTrustsUsdc: true, capsSet: true };
         } catch (error) {
@@ -74,21 +81,29 @@ async function main() {
     if (failedStores > 0) throw new Error(`${failedStores} active store(s) failed verification: ${stores.filter((store) => store.error).map((store) => `${store.merchant} (${store.error})`).join("; ")}`);
     const shopify = runtime.client;
     const variants = await shopify.searchVariants("", 1);
-    const facilitatorUrl = new URL(config.facilitatorUrl.endsWith("/") ? "supported" : `${config.facilitatorUrl}/supported`);
-    const facilitator = await fetch(facilitatorUrl, { headers: { Accept: "application/json" } });
-    if (!facilitator.ok) throw new Error(`Facilitator support check failed (${facilitator.status}).`);
-    const capabilities = await facilitator.json() as { kinds?: Array<{ network?: string; scheme?: string }> };
-    const supportsStellarTestnet = capabilities.kinds?.some((kind) => kind.network === "stellar:testnet" && kind.scheme === "exact") ?? false;
-    if (!supportsStellarTestnet) throw new Error("Facilitator does not advertise exact settlement for stellar:testnet.");
     report.shopify = { connected: true, sampleVariants: variants.length, requiredScopesVerified: true };
+    // Pubnet is checked whenever its lock is open, even before any store uses it: that is the moment to find out.
+    if (config.pubnetAllowed) networksInUse.add(PUBNET);
+    const networks: Record<string, unknown> = {};
+    for (const network of networksInUse) {
+      const endpoints = endpointsFor(config, network);
+      if (!endpoints.facilitatorUrl) throw new Error(`${network}: no facilitator is configured (X402_PUBNET_FACILITATOR_URL).`);
+      const facilitatorUrl = new URL(endpoints.facilitatorUrl.endsWith("/") ? "supported" : `${endpoints.facilitatorUrl}/supported`);
+      const facilitator = await fetch(facilitatorUrl, { headers: { Accept: "application/json", ...(endpoints.facilitatorApiKey ? { Authorization: `Bearer ${endpoints.facilitatorApiKey}` } : {}) } });
+      if (!facilitator.ok) throw new Error(`${network}: facilitator support check failed (${facilitator.status}).`);
+      const capabilities = await facilitator.json() as { kinds?: Array<{ network?: string; scheme?: string }> };
+      if (!(capabilities.kinds?.some((kind) => kind.network === network && kind.scheme === "exact") ?? false)) throw new Error(`Facilitator does not advertise exact settlement for ${network}.`);
+      // Both network readers must answer: every order needs the hash confirmed by Stellar RPC and Horizon of its own network.
+      const protocol = await checkProtocol(commerce.chainFor(network));
+      if (protocol.rpc.error) throw new Error(`${network}: Stellar RPC is not answering: ${protocol.rpc.error}`);
+      if (protocol.horizon.error) throw new Error(`${network}: Horizon is not answering: ${protocol.horizon.error}`);
+      networks[network] = { facilitator: { connected: true, exact: true }, rpc: { connected: true, protocolVersion: protocol.rpc.protocolVersion }, horizon: { connected: true, protocolVersion: protocol.horizon.protocolVersion }, protocolSupported: protocol.supported };
+      if (!protocol.supported) report.warning = `${network} runs a protocol newer than ${protocol.known}, the version this build was tested with. Run a smoke purchase before accepting payments.`;
+    }
+    const testnet = networks[TESTNET] as { rpc: unknown; horizon: unknown; protocolSupported: boolean };
     report.facilitator = { connected: true, stellarTestnetExact: true };
-    // Both network readers must answer: every order needs the hash confirmed by Stellar RPC and Horizon.
-    const readers = { rpc: new rpc.Server(config.stellarRpcUrl ?? DEFAULT_TESTNET_RPC_URL), horizon: createHorizonClient(config.stellarHorizonUrl ?? DEFAULT_TESTNET_HORIZON_URL) };
-    const protocol = await checkProtocol(readers);
-    if (protocol.rpc.error) throw new Error(`Stellar RPC is not answering: ${protocol.rpc.error}`);
-    if (protocol.horizon.error) throw new Error(`Horizon is not answering: ${protocol.horizon.error}`);
-    report.stellar = { rpc: { connected: true, protocolVersion: protocol.rpc.protocolVersion }, horizon: { connected: true, protocolVersion: protocol.horizon.protocolVersion }, knownProtocolVersion: protocol.known, protocolSupported: protocol.supported, settlementWorker: config.settlementWorker?.enabled === false ? "off" : "on" };
-    if (!protocol.supported) report.warning = `The network runs a protocol newer than ${protocol.known}, the version this build was tested with. Run a smoke purchase before accepting payments.`;
+    report.stellar = { ...testnet, knownProtocolVersion: KNOWN_PROTOCOL_VERSION, settlementWorker: config.settlementWorker?.enabled === false ? "off" : "on" };
+    report.networks = networks;
   }
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }
