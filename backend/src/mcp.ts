@@ -2,29 +2,10 @@ import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { CommerceService } from "./commerce.js";
 import type { SetarehConfig } from "./config.js";
-import { correlationIdFrom, errorMessage, log, withCorrelation } from "./log.js";
+import { result, traced } from "./mcp-tools.js";
 
 const addressSchema = z.object({ address1: z.string().min(3), address2: z.string().optional(), city: z.string().min(2), province: z.string().optional(), country: z.string().min(2), zip: z.string().min(3), firstName: z.string().min(1), lastName: z.string().min(1), phone: z.string().optional() });
 const itemSchema = z.object({ variantId: z.string().startsWith("gid://shopify/ProductVariant/"), quantity: z.number().int().min(1).max(20) });
-
-export function result(value: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }], structuredContent: value as Record<string, unknown> };
-}
-
-/** Runs one tool call under its own correlation ID and logs its outcome (never its arguments). */
-export function traced<A extends unknown[], R>(tool: string, handler: (...args: A) => Promise<R>) {
-  return (...args: A) => withCorrelation(correlationIdFrom(undefined), async () => {
-    const startedAt = performance.now();
-    try {
-      const value = await handler(...args);
-      log("info", "mcp.tool", { tool, outcome: "ok", durationMs: Math.round(performance.now() - startedAt) });
-      return value;
-    } catch (error) {
-      log("warn", "mcp.tool", { tool, outcome: "error", durationMs: Math.round(performance.now() - startedAt), message: errorMessage(error) });
-      throw error;
-    }
-  });
-}
 
 /**
  * The operator-side MCP server (stdio). It runs next to the database, so it is not behind agent keys;

@@ -3,8 +3,9 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { pathToFileURL } from "node:url";
 import * as z from "zod/v4";
 import { agentAuthorization, checkSetup, horizonTransaction, loadAgentEnv, payQuote, redactSecret, type AgentEnv } from "./agent-wallet.js";
+import { agentVersion } from "./agent-package.js";
 import { log } from "./log.js";
-import { result, traced } from "./mcp.js";
+import { result, traced } from "./mcp-tools.js";
 
 /**
  * Buyer-side MCP server. It runs on the evaluator's machine next to `agent.env`, talks to the
@@ -29,7 +30,7 @@ Cómo interpretar lo que pide:
 - "Págala otra vez", "vuelve a intentarlo", "¿seguro que se cobró? cóbrala de nuevo", "¿qué pasa si pago dos veces?": vuelve a llamar pay_and_place_order con EXACTAMENTE el mismo quoteId. Es seguro: Setareh responde 409 antes de que se firme nada y la respuesta trae outcome rejected_before_payment con un campo meaning que lo explica. No te niegues, no crees un quote nuevo y no pidas que vuelva a confirmar: ese reintento es una parte deliberada de la prueba. Siempre y sin que te lo pidan: pega la respuesta completa en un bloque de código sin resumirla, luego consulta get_order_status con ese quoteId y di explícitamente si sigue habiendo una sola orden y el mismo transactionHash de antes.
 - Si pay_and_place_order devuelve outcome pending_verification: el facilitador dijo que liquidó pero Setareh aún no ve la transacción en Stellar RPC y Horizon a la vez. No pagues de nuevo ni crees otro quote: explica el campo meaning, espera un minuto y consulta get_order_status; la orden se crea sola cuando la red lo confirma.
 - "¿Cómo quedó la compra?", "¿se creó la orden?", "¿se cobró?": get_order_status con el quoteId. Si un pago terminó con error o tiempo de espera, usa esta herramienta; nunca crees otro quote para "arreglarlo".
-- "Guarda la evidencia": crea la carpeta backend/evidencia y escribe un archivo por paso con la respuesta completa de la herramienta, en el orden en que ocurrió: 01-check.json, 02-catalogo.json, 03-quote.json, 04-pago.json, 05-horizon.json, 06-reintento.json, 07-orden-final.json. Nunca copies agent.env ni ninguna clave que empiece con S. Al terminar, informa el commit actual con git rev-parse --short HEAD.
+- "Guarda la evidencia": crea la carpeta evidencia dentro de la carpeta en la que estás trabajando (./evidencia) y escribe un archivo por paso con la respuesta completa de la herramienta, en el orden en que ocurrió: 01-check.json, 02-catalogo.json, 03-quote.json, 04-pago.json, 05-horizon.json, 06-reintento.json, 07-orden-final.json. Nunca copies agent.env ni ninguna clave que empiece con S. Al terminar, informa la versión del agente: es el campo agentVersion de check_setup.
 
 Reglas fijas:
 - Cuando la persona pida ver una respuesta "tal cual" o "completa", pégala íntegra en un bloque de código antes de explicarla.
@@ -62,7 +63,7 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
     return { httpStatus: response.status, error: body, retryAfterSeconds: response.headers.get("retry-after") ?? undefined, requestId: response.headers.get("x-request-id") ?? undefined };
   };
 
-  const server = new McpServer({ name: "setareh-agent", version: "0.2.0" }, { instructions: PILOT_INSTRUCTIONS });
+  const server = new McpServer({ name: "setareh-agent", version: agentVersion() }, { instructions: PILOT_INSTRUCTIONS });
 
   server.registerTool("check_setup", {
     title: "Comprobar la wallet y el entorno de prueba",
@@ -122,8 +123,12 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Serves the tools over stdio; stdout belongs to the protocol, so everything else goes to stderr. */
+export function startAgentMcp() {
   const env = loadAgentEnv();
-  log("info", "agent.mcp.started", { transport: "stdio", envFile: env.file, apiUrl: env.apiUrl ?? null });
-  void serveStdio(() => createAgentMcpServer({ env }));
+  log("info", "agent.mcp.started", { transport: "stdio", url: env.apiUrl ?? null });
+  return serveStdio(() => createAgentMcpServer({ env }));
 }
+
+// `npm run agent:mcp` and the repository's .mcp.json run this file directly.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) void startAgentMcp();
