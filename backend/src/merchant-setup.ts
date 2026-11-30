@@ -1,36 +1,63 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Asset, Networks, StrKey } from "@stellar/stellar-sdk";
 import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
-import type { MerchantRecord, SetarehDatabase } from "./db.js";
+import type { MerchantRecord, SetarehDatabase, SetupTokenLookup } from "./db.js";
 
 /**
  * The store's own setup page. After approving the app in Shopify the owner lands here and enters the
  * Stellar address that receives the store's payments and its two caps (per order, per UTC day). Nobody
- * at Setareh types them. The link carries a random token bound to the shop, valid for a short time and
+ * at Setareh types them. The link carries a random token bound to the shop, valid for a limited time and
  * spent on the first successful save; getting a new link means going through Shopify's consent again,
  * so only someone with a session in that store can set or change where its money goes.
  */
 export const SHOPIFY_SETUP_PATH = "/shopify/setup";
 
-const SETUP_TOKEN_TTL_MS = 30 * 60_000;
+/**
+ * Two hours, not thirty minutes: a first-time owner often has to create a Stellar account and add the
+ * USDC trustline before the form can be saved, and on 25 Nov the shorter window ran out mid-way. The
+ * link is still single-use and only handed out right after consent in Shopify, so the longer window only
+ * matters to someone who already holds that fresh link.
+ */
+export const SETUP_TOKEN_TTL_MS = 2 * 60 * 60_000;
 /** Sanity bound for a cap typed into the form; real limits are the store's choice. */
 const MAX_CAP_USDC = 1_000_000;
 
 const hashToken = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
 
 /** Issues the single-use link for a shop that just completed OAuth. Only the token's hash is stored. */
-export function createSetupLink(db: SetarehDatabase, shop: string) {
+export function createSetupLink(db: SetarehDatabase, shop: string, at = Date.now()) {
   const token = randomBytes(32).toString("base64url");
-  db.createSetupToken(hashToken(token), shop.toLowerCase(), new Date(Date.now() + SETUP_TOKEN_TTL_MS).toISOString());
+  db.createSetupToken(hashToken(token), shop.toLowerCase(), new Date(at + SETUP_TOKEN_TTL_MS).toISOString(), at);
   return `${SHOPIFY_SETUP_PATH}?token=${token}`;
 }
 
-export function peekSetupToken(db: SetarehDatabase, token: unknown) {
-  return typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token) ? db.peekSetupToken(hashToken(token)) : undefined;
+const wellFormed = (token: unknown): token is string => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
+
+/** Live, expired or already used; undefined for anything Setareh does not know (malformed, never issued, or forgotten). */
+export function findSetupToken(db: SetarehDatabase, token: unknown, at = Date.now()): SetupTokenLookup | undefined {
+  return wellFormed(token) ? db.findSetupToken(hashToken(token), at) : undefined;
 }
 
-export function consumeSetupToken(db: SetarehDatabase, token: unknown) {
-  return typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token) ? db.consumeSetupToken(hashToken(token)) : undefined;
+export function consumeSetupToken(db: SetarehDatabase, token: unknown, at = Date.now()) {
+  return wellFormed(token) ? db.consumeSetupToken(hashToken(token), at) : undefined;
+}
+
+/** "2 horas", "90 minutos": the window as a person reads it, always derived from the constant. */
+export function describeDuration(ms: number) {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes % 60 === 0) return minutes === 60 ? "1 hora" : `${minutes / 60} horas`;
+  return minutes === 1 ? "1 minuto" : `${minutes} minutos`;
+}
+
+/** A store's display name: what agents see. Shared by the setup form and the operator's rename command. */
+export function validateStoreName(value: unknown): { ok: true; name: string } | { ok: false; message: string } {
+  const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  if (name.length < 2 || name.length > 80) return { ok: false, message: "Escribe el nombre de la tienda (entre 2 y 80 caracteres)." };
+  // Letters in any script (accents included), digits, spaces and the punctuation store names use. No markup, no control characters.
+  if (!/^[\p{L}\p{M}\p{N} .,'’&()+\-_!¡?¿:/#@·]+$/u.test(name) || !/[\p{L}\p{N}]/u.test(name)) {
+    return { ok: false, message: "Usa letras, números, espacios y signos simples (. , ' & - ( ) ! ?) en el nombre de la tienda." };
+  }
+  return { ok: true, name };
 }
 
 export type RecipientCheck = { ok: true } | { ok: false; reason: "invalid_address" | "account_not_found" | "no_usdc_trustline" | "horizon_unavailable" };
@@ -70,9 +97,10 @@ const RECIPIENT_MESSAGES: Record<Exclude<RecipientCheck, { ok: true }>["reason"]
 export async function validateSetupForm(body: Record<string, unknown>, checkRecipient: RecipientChecker): Promise<{ form: SetupForm; errors: SetupFormErrors }> {
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
   const amount = (value: unknown) => { const raw = text(value).replace(",", "."); return /^\d+(\.\d{1,7})?$/.test(raw) ? Number(raw) : Number.NaN; };
-  const form: SetupForm = { name: text(body.name), stellarRecipient: text(body.stellarRecipient), maxOrderUsdc: amount(body.maxOrderUsdc), maxDayUsdc: amount(body.maxDayUsdc) };
+  const storeName = validateStoreName(body.name);
+  const form: SetupForm = { name: storeName.ok ? storeName.name : text(body.name), stellarRecipient: text(body.stellarRecipient), maxOrderUsdc: amount(body.maxOrderUsdc), maxDayUsdc: amount(body.maxDayUsdc) };
   const errors: SetupFormErrors = {};
-  if (form.name.length < 2 || form.name.length > 80) errors.name = "Escribe el nombre de la tienda (entre 2 y 80 caracteres).";
+  if (!storeName.ok) errors.name = storeName.message;
   const cap = (value: number) => Number.isFinite(value) && value > 0 && value <= MAX_CAP_USDC;
   if (!cap(form.maxOrderUsdc)) errors.maxOrderUsdc = "Escribe un monto en USDC mayor que cero, sólo con números.";
   if (!cap(form.maxDayUsdc)) errors.maxDayUsdc = "Escribe un monto en USDC mayor que cero, sólo con números.";
@@ -105,7 +133,27 @@ export function setupMessagePage(title: string, message: string) {
   return page(title, `<p>${escapeHtml(message)}</p>`);
 }
 
-export function setupFormPage(input: { token: string; merchant: MerchantRecord; values?: Partial<Record<keyof SetupForm, string>>; errors?: SetupFormErrors }) {
+/**
+ * What an old link shows. The store is named, with a link to start its install again, only when the
+ * token itself matched a row: whoever holds it got it from that store's own consent in Shopify. A link
+ * Setareh does not know gets the same generic page whether or not it ever existed.
+ */
+export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidShop: (shop: string) => boolean) {
+  const lifetime = describeDuration(SETUP_TOKEN_TTL_MS);
+  const lead = lookup?.state === "used"
+    ? "Este enlace de configuración ya se usó: la configuración de la tienda quedó guardada y el enlace no sirve una segunda vez."
+    : lookup?.state === "expired"
+      ? `Este enlace de configuración venció. Cada enlace dura ${lifetime} desde que se aprueba la app en Shopify y sirve una sola vez. Lo que hayas preparado mientras tanto (la cuenta Stellar y su trustline a USDC) sigue sirviendo.`
+      : `Este enlace de configuración no es válido, venció o ya se usó. Cada enlace dura ${lifetime} y sirve una sola vez.`;
+  const steps = "Para obtener uno nuevo, entra al administrador de Shopify de tu tienda, abre Apps y vuelve a abrir Setareh. Shopify te pedirá confirmar la autorización y te traerá aquí con un enlace nuevo.";
+  const shop = lookup && isValidShop(lookup.shop) ? lookup.shop : undefined;
+  const direct = shop
+    ? `<p>O usa este enlace directo para la tienda <strong>${escapeHtml(shop)}</strong>: <a href="${escapeHtml(`/shopify/install?shop=${encodeURIComponent(shop)}`)}">volver a autorizar y recibir un enlace nuevo</a>.</p>`
+    : "";
+  return page("El enlace ya no sirve", `<p>${escapeHtml(lead)}</p><p>${escapeHtml(steps)}</p>${direct}`);
+}
+
+export function setupFormPage(input: { token: string; merchant: MerchantRecord; expiresAt: string; values?: Partial<Record<keyof SetupForm, string>>; errors?: SetupFormErrors }) {
   const { merchant, errors = {} } = input;
   const current = {
     name: input.values?.name ?? merchant.name,
@@ -118,7 +166,12 @@ export function setupFormPage(input: { token: string; merchant: MerchantRecord; 
     <div style="font-size:.9rem;color:#5c5348">${escapeHtml(help)}</div>
     <input id="${name}" name="${name}" value="${escapeHtml(current[name])}" ${attributes} required style="width:100%;box-sizing:border-box;padding:.55rem;margin-top:.3rem;font:inherit;border:1px solid ${errors[name] ? "#b3261e" : "#8a7f72"};border-radius:6px">
     ${errors[name] ? `<div role="alert" style="color:#b3261e;font-size:.9rem;margin-top:.25rem">${escapeHtml(errors[name]!)}</div>` : ""}`;
+  const remaining = describeDuration(new Date(input.expiresAt).getTime() - Date.now());
   return page("Configura los cobros de tu tienda", `
+    <div role="note" style="border:1px solid #d9c9a8;background:#fbf6ec;border-radius:6px;padding:.8rem 1rem;margin-bottom:1.2rem">
+      <strong>Antes de empezar, ten lista</strong> una cuenta Stellar testnet ya creada, con fondos y con trustline a USDC. Si aún no la tienes, créala primero: al guardar, la página comprueba la cuenta en la red.
+      <div style="margin-top:.4rem">Este enlace dura ${escapeHtml(describeDuration(SETUP_TOKEN_TTL_MS))} y te quedan unos <strong>${escapeHtml(remaining)}</strong>. Si vence, vuelve a abrir la app desde el administrador de Shopify y recibirás uno nuevo.</div>
+    </div>
     <p>La tienda <strong>${escapeHtml(merchant.shopDomain)}</strong> ya autorizó a Setareh. Falta decir a qué cuenta llegan los pagos y cuánto puede venderse por este canal. Hasta guardar estos datos la tienda no recibe compras.</p>
     <form method="post" action="${SHOPIFY_SETUP_PATH}" autocomplete="off">
       <input type="hidden" name="token" value="${escapeHtml(input.token)}">
@@ -128,5 +181,5 @@ export function setupFormPage(input: { token: string; merchant: MerchantRecord; 
       ${field("maxDayUsdc", "Tope por día (USDC)", "Suma máxima de todas las compras de un día (el día cambia a las 00:00 UTC).", 'inputmode="decimal"')}
       <button type="submit" style="margin-top:1.6rem;padding:.65rem 1.2rem;font:inherit;font-weight:600;color:#fff;background:#b4532a;border:0;border-radius:6px;cursor:pointer">Guardar y activar</button>
     </form>
-    <p style="font-size:.9rem;color:#5c5348;margin-top:1.6rem">Este enlace sirve una sola vez y vence en 30 minutos. Para cambiar estos datos más adelante, vuelve a abrir la app desde el administrador de Shopify.</p>`);
+    <p style="font-size:.9rem;color:#5c5348;margin-top:1.6rem">Este enlace sirve una sola vez. Para cambiar estos datos más adelante, vuelve a abrir la app desde el administrador de Shopify.</p>`);
 }

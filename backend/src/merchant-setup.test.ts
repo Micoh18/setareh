@@ -10,7 +10,7 @@ import { CommerceService } from "./commerce.js";
 import type { SetarehConfig } from "./config.js";
 import { SetarehDatabase } from "./db.js";
 import { createHttpApp } from "./http.js";
-import { createRecipientChecker, type RecipientChecker } from "./merchant-setup.js";
+import { SETUP_TOKEN_TTL_MS, consumeSetupToken, createRecipientChecker, createSetupLink, describeDuration, findSetupToken, validateStoreName, type RecipientChecker } from "./merchant-setup.js";
 import { SHOPIFY_REQUIRED_SCOPES, ShopifyOAuth, TokenCipher, queryHmacMessage, shopifyAppsFromEnvironment } from "./shopify-oauth.js";
 
 /** A second store installs with its own Shopify app and configures its own payout address and caps. */
@@ -87,6 +87,10 @@ test("a second store installs with its own app, sets its payout address and caps
     const html = await form.text();
     assert.match(html, /segunda-tienda\.myshopify\.com/);
     assert.match(html, /name="stellarRecipient"/);
+    assert.match(html, /dura 2 horas/, "the page states the real window, taken from the constant");
+    const notice = html.indexOf("Antes de empezar");
+    assert.ok(notice > 0 && notice < html.indexOf("<form"), "what to have ready is said before the form");
+    assert.match(html.slice(notice, html.indexOf("<form")), /trustline a USDC/);
 
     const secretKey = Keypair.random().secret();
     const pastedSecret = await run.submit(token, { name: "Segunda Tienda", stellarRecipient: secretKey, maxOrderUsdc: "40", maxDayUsdc: "120" });
@@ -109,12 +113,16 @@ test("a second store installs with its own app, sets its payout address and caps
       { status: "active", name: "Segunda Tienda", recipient: goodAddress, order: 40, day: 120, by: "owner", network: "stellar:testnet" });
 
     assert.equal((await run.submit(token, { name: "Otra", stellarRecipient: untrusted, maxOrderUsdc: "1", maxDayUsdc: "1" })).status, 410, "the link works once");
-    assert.equal((await fetch(new URL(location, run.base))).status, 410);
+    const used = await fetch(new URL(location, run.base));
+    assert.equal(used.status, 410);
+    assert.match(await used.text(), /ya se usó/);
     assert.equal(run.db.getMerchant("segunda-tienda")?.stellarRecipient, goodAddress);
 
     const catalog = await fetch(`${run.base}/v1/catalog`, { headers: { Authorization: `Bearer ${key}` } });
     assert.equal(catalog.status, 200);
-    assert.equal(((await catalog.json()) as { merchantId: string; store: string }).store, NEW_SHOP);
+    const listed = (await catalog.json()) as { merchantId: string; store: string; storeName: string };
+    assert.equal(listed.store, NEW_SHOP);
+    assert.equal(listed.storeName, "Segunda Tienda", "agents see the name the owner chose");
 
     assert.equal(run.db.getMerchant("tienda-piloto")?.stellarRecipient, run.pilotAddress, "the pilot store is untouched");
     assert.equal(run.db.listMerchants().filter((merchant) => merchant.status === "active").length, 2);
@@ -138,12 +146,76 @@ test("a store's install is only accepted when signed by that store's own app", a
   } finally { await run.close(); }
 });
 
-test("an unknown, malformed or expired setup link shows nothing", async () => {
+test("an unknown or malformed setup link explains how to get a new one and names no store", async () => {
   const run = await harness(async () => ({ ok: true }));
   try {
-    for (const token of ["", "short", "A".repeat(43), "../../etc"]) assert.equal((await fetch(`${run.base}/shopify/setup?token=${encodeURIComponent(token)}`)).status, 410);
-    assert.equal((await run.submit("A".repeat(43), { name: "x", stellarRecipient: "y", maxOrderUsdc: "1", maxDayUsdc: "1" })).status, 410);
+    await run.install(NEW_SHOP, newShopApp.clientSecret);
+    for (const token of ["", "short", "A".repeat(43), "../../etc", randomBytes(32).toString("base64url")]) {
+      const response = await fetch(`${run.base}/shopify/setup?token=${encodeURIComponent(token)}`);
+      assert.equal(response.status, 410);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      const html = await response.text();
+      assert.match(html, /administrador de Shopify/);
+      assert.match(html, /dura 2 horas/);
+      assert.doesNotMatch(html, /myshopify|segunda-tienda|install\?shop/, "an unknown link reveals nothing about any store");
+    }
+    const posted = await run.submit("A".repeat(43), { name: "x", stellarRecipient: "y", maxOrderUsdc: "1", maxDayUsdc: "1" });
+    assert.equal(posted.status, 410);
+    assert.doesNotMatch(await posted.text(), /myshopify/);
   } finally { await run.close(); }
+});
+
+test("an expired setup link names its own store and links straight to its install", async () => {
+  const run = await harness(async () => ({ ok: true }));
+  try {
+    await run.install(NEW_SHOP, newShopApp.clientSecret);
+    const stale = createSetupLink(run.db, NEW_SHOP, Date.now() - SETUP_TOKEN_TTL_MS - 1_000);
+    const response = await fetch(new URL(stale, run.base));
+    assert.equal(response.status, 410);
+    const html = await response.text();
+    assert.match(html, /venció/);
+    assert.match(html, /href="\/shopify\/install\?shop=segunda-tienda\.myshopify\.com"/);
+    const token = new URL(stale, run.base).searchParams.get("token")!;
+    const posted = await run.submit(token, { name: "Segunda Tienda", stellarRecipient: Keypair.random().publicKey(), maxOrderUsdc: "1", maxDayUsdc: "1" });
+    assert.equal(posted.status, 410, "an expired link saves nothing");
+    assert.equal(run.db.getMerchant("segunda-tienda")?.status, "pending_setup");
+
+    // Opening the app again issues a new link; the previous one stops working but still says which store it was for.
+    const first = createSetupLink(run.db, NEW_SHOP);
+    const second = createSetupLink(run.db, NEW_SHOP);
+    assert.equal((await fetch(new URL(second, run.base))).status, 200);
+    const superseded = await fetch(new URL(first, run.base));
+    assert.equal(superseded.status, 410);
+    assert.match(await superseded.text(), /install\?shop=segunda-tienda/);
+  } finally { await run.close(); }
+});
+
+test("a setup link lasts two hours and works once", () => {
+  const directory = mkdtempSync(join(tmpdir(), "setareh-setup-ttl-"));
+  const db = new SetarehDatabase(join(directory, "setareh.db"));
+  try {
+    assert.equal(SETUP_TOKEN_TTL_MS, 2 * 60 * 60_000);
+    assert.equal(describeDuration(SETUP_TOKEN_TTL_MS), "2 horas");
+    assert.equal(describeDuration(90 * 60_000), "90 minutos");
+    const issuedAt = Date.parse("2026-11-25T15:00:00.000Z");
+    const token = new URLSearchParams(createSetupLink(db, NEW_SHOP, issuedAt).split("?")[1]).get("token");
+    assert.equal(findSetupToken(db, token, issuedAt + 31 * 60_000)?.state, "live", "still valid at 31 minutes, where the old window had closed");
+    assert.equal(findSetupToken(db, token, issuedAt + SETUP_TOKEN_TTL_MS - 1)?.state, "live");
+    assert.equal(findSetupToken(db, token, issuedAt + SETUP_TOKEN_TTL_MS)?.state, "expired");
+    assert.equal(consumeSetupToken(db, token, issuedAt + SETUP_TOKEN_TTL_MS), undefined, "an expired link cannot be spent");
+
+    const fresh = new URLSearchParams(createSetupLink(db, NEW_SHOP, issuedAt).split("?")[1]).get("token");
+    assert.deepEqual(consumeSetupToken(db, fresh, issuedAt + 31 * 60_000), { shop: NEW_SHOP });
+    assert.equal(findSetupToken(db, fresh, issuedAt + 32 * 60_000)?.state, "used");
+    assert.equal(consumeSetupToken(db, fresh, issuedAt + 32 * 60_000), undefined, "a used link cannot be spent again");
+    assert.equal(findSetupToken(db, randomBytes(32).toString("base64url")), undefined);
+  } finally { db.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("store names: letters, digits and simple punctuation, 2 to 80 characters", () => {
+  for (const name of ["Abrigarte", "Art.esmako", "Café & Té (Ñuñoa)", "  Tienda   Uno  "]) assert.ok(validateStoreName(name).ok, name);
+  assert.deepEqual(validateStoreName("  Tienda   Uno  "), { ok: true, name: "Tienda Uno" });
+  for (const name of ["", "   ", "x", "a".repeat(81), "<script>alert(1)</script>", "Tienda\u0000", "!!!", "Tienda {x}", 42]) assert.equal(validateStoreName(name).ok, false, String(name));
 });
 
 test("the payout account check asks Horizon whether the account exists and trusts USDC", async () => {
