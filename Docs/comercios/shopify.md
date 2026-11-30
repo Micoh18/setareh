@@ -33,11 +33,23 @@ cuatro datos. Hasta guardarlos la tienda no recibe compras.
 | Tope por orden (USDC) | Ninguna compra por este canal puede superarlo. |
 | Tope por día (USDC) | Suma máxima de las compras de un día; el día cambia a las 00:00 UTC. |
 
-Los eliges tú; nadie del equipo de Setareh los escribe por ti. El enlace a esa
-página sirve una sola vez y vence a los 30 minutos. Para cambiar la dirección o
-los topes más adelante, vuelve a abrir la app desde el administrador de
-Shopify: se repite la autorización y recibes un enlace nuevo. Así, sólo quien
-tiene sesión en la tienda puede decidir a dónde va su dinero.
+Los eliges tú; nadie del equipo de Setareh los escribe por ti. Para cambiar la
+dirección o los topes más adelante, vuelve a abrir la app desde el
+administrador de Shopify: se repite la autorización y recibes un enlace nuevo.
+Así, sólo quien tiene sesión en la tienda puede decidir a dónde va su dinero.
+
+### Ten lista la cuenta antes de aprobar
+
+El enlace a esa página sirve una sola vez y vence **2 horas** después de
+aprobar la app; la página muestra cuánto tiempo queda. Si es tu primera cuenta
+Stellar, créala, fondéala y agrégale la trustline a USDC de testnet antes de
+instalar: es lo que más tiempo toma.
+
+Si el enlace venció o ya se usó, la página lo dice. Para obtener uno nuevo,
+entra al administrador de Shopify, abre **Apps** y vuelve a abrir Setareh;
+Shopify te pide confirmar la autorización y te trae a un enlace nuevo. Abrir
+un enlace nuevo deja sin efecto el anterior. La cuenta que ya preparaste sigue
+sirviendo.
 
 Nunca pegues ahí una clave secreta (las que empiezan con `S`). La página la
 rechaza y no la muestra de vuelta, pero una clave secreta que salió de tu
