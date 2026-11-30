@@ -8,7 +8,7 @@ import { authenticateAgentKey } from "./agent-keys.js";
 import { CommerceError, CommerceService, asNetwork } from "./commerce.js";
 import type { AgentKeyRecord } from "./db.js";
 import { correlationIdFrom, errorMessage, log, withCorrelation } from "./log.js";
-import { SHOPIFY_SETUP_PATH, consumeSetupToken, createNetworkRecipientChecker, createSetupLink, echoableRecipient, peekSetupToken, setupFormPage, setupMessagePage, validateSetupForm, type RecipientChecker } from "./merchant-setup.js";
+import { SHOPIFY_SETUP_PATH, consumeSetupToken, createNetworkRecipientChecker, createSetupLink, echoableRecipient, findSetupToken, setupFormPage, setupLinkGonePage, setupMessagePage, validateSetupForm, type RecipientChecker } from "./merchant-setup.js";
 import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missingPubnetSettings, networkOpen, valueNotice, type NetworkEndpoints, type StellarNetwork } from "./networks.js";
 import { DEFAULT_QUOTE_RATE_LIMITS, SlidingWindowLimiter, clientKey, type QuoteRateLimits } from "./rate-limit.js";
 import { SHOPIFY_CALLBACK_PATH, SHOPIFY_INSTALL_PATH, SHOPIFY_UNINSTALLED_WEBHOOK_PATH, ShopifyOAuth, ShopifyOAuthError, isValidShopDomain, verifyQueryHmac, verifyWebhookHmac } from "./shopify-oauth.js";
@@ -123,30 +123,31 @@ function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: Shop
     }
   });
 
-  const expired = (response: any) => setupHeaders(response).status(410).send(setupMessagePage("El enlace ya no sirve", "Este enlace de configuración venció o ya se usó. Vuelve a abrir la app desde el administrador de Shopify para obtener uno nuevo."));
+  // 410 for every link that cannot be used, known or not; only the body of a known one names its store.
+  const gone = (response: any, lookup?: ReturnType<typeof findSetupToken>) => setupHeaders(response).status(410).send(setupLinkGonePage(lookup, isValidShopDomain));
 
   app.get(SHOPIFY_SETUP_PATH, (request: any, response: any) => {
     const token = queryParams(request).get("token");
-    const pending = peekSetupToken(service.db, token);
-    const merchant = pending ? service.db.getMerchantByShop(pending.shop) : undefined;
-    if (!pending || !merchant) return expired(response);
-    return setupHeaders(response).status(200).send(setupFormPage({ token: token!, merchant }));
+    const lookup = findSetupToken(service.db, token);
+    const merchant = lookup?.state === "live" ? service.db.getMerchantByShop(lookup.shop) : undefined;
+    if (!lookup || lookup.state !== "live" || !merchant) return gone(response, lookup);
+    return setupHeaders(response).status(200).send(setupFormPage({ token: token!, merchant, expiresAt: lookup.expiresAt }));
   });
 
   app.post(SHOPIFY_SETUP_PATH, express.urlencoded({ extended: false, limit: "8kb" }), async (request: any, response: any) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const pending = peekSetupToken(service.db, body.token);
-      const merchant = pending ? service.db.getMerchantByShop(pending.shop) : undefined;
-      if (!pending || !merchant) return expired(response);
+      const pending = findSetupToken(service.db, body.token);
+      const merchant = pending?.state === "live" ? service.db.getMerchantByShop(pending.shop) : undefined;
+      if (!pending || pending.state !== "live" || !merchant) return gone(response, pending);
       // Checked on the store's current network; the page itself cannot change that network.
       const { form, errors } = await validateSetupForm(body, checkRecipient, asNetwork(merchant.network));
       if (Object.keys(errors).length > 0) {
         const typed = (name: string) => (typeof body[name] === "string" ? String(body[name]).slice(0, 120) : "");
-        return setupHeaders(response).status(422).send(setupFormPage({ token: String(body.token), merchant, errors, values: { name: typed("name"), stellarRecipient: echoableRecipient(body.stellarRecipient), maxOrderUsdc: typed("maxOrderUsdc"), maxDayUsdc: typed("maxDayUsdc") } }));
+        return setupHeaders(response).status(422).send(setupFormPage({ token: String(body.token), merchant, expiresAt: pending.expiresAt, errors, values: { name: typed("name"), stellarRecipient: echoableRecipient(body.stellarRecipient), maxOrderUsdc: typed("maxOrderUsdc"), maxDayUsdc: typed("maxDayUsdc") } }));
       }
       // Spent only now, on a valid save: a typo does not cost the owner a new trip through Shopify.
-      if (!consumeSetupToken(service.db, body.token)) return expired(response);
+      if (!consumeSetupToken(service.db, body.token)) return gone(response, findSetupToken(service.db, body.token));
       const saved = service.db.completeMerchantSetup({ shopDomain: pending.shop, ...form });
       return setupHeaders(response).status(200).send(setupMessagePage("Tu tienda quedó activa", `${saved.name} ya puede recibir compras de agentes: hasta ${saved.maxOrderUsdc} USDC por orden y ${saved.maxDayUsdc} USDC por día. Puedes cerrar esta ventana.`));
     } catch (error) {

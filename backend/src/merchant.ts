@@ -2,9 +2,11 @@ import dotenv from "dotenv";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { loadConfig } from "./config.js";
+import { log } from "./log.js";
 import { SetarehDatabase } from "./db.js";
 import { switchMerchantNetwork } from "./merchant-network.js";
 import { effectiveCaps, networkOpen } from "./networks.js";
+import { validateStoreName } from "./merchant-setup.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
 
@@ -16,9 +18,15 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  *   npm run merchant -- enable <merchantId>      only for a store whose setup is complete
  *   npm run merchant -- network <merchantId> pubnet --confirm <merchantId>   real money; see merchant-network.ts
  *   npm run merchant -- network <merchantId> testnet                        kill-switch: at once, no confirmation
+ *   npm run merchant -- rename <merchantId> --name "<name>"
+ *                                                the name agents see; same rules as the setup page's name field
  * The payout address is deliberately not settable here: it is the store's own, entered on its setup page.
+ *
+ * A renamed store keeps its new name: for the store defined by the environment, SETAREH_MERCHANT_NAME
+ * stops applying to it (the start log warns when the two differ). A store owner who goes through the
+ * setup page again can still change it, since the form starts from the current name.
  */
-const USAGE = "Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>";
+const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
 
 const [command, ...rest] = process.argv.slice(2);
 const positional = rest.filter((value, index) => !value.startsWith("--") && !rest[index - 1]?.startsWith("--"));
@@ -36,7 +44,7 @@ try {
     if (!merchant) throw new Error(`Merchant ${id} is not registered. Run: npm run merchant -- list`);
     const caps = effectiveCaps(merchant);
     return {
-      id: merchant.id, name: merchant.name, shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open,
+      id: merchant.id, name: merchant.name, nameSetByOperator: merchant.nameSetByOperator, shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open,
       configuredBy: merchant.configuredBy, payoutAddress: shortAddress(merchant.stellarRecipient), maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc,
       // On pubnet the hard caps apply on top of the store's own.
       ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}),
@@ -56,7 +64,7 @@ try {
   } else if (command === "disable" || command === "enable") {
     if (!target) throw new Error(USAGE);
     const merchant = database.getMerchant(target);
-    if (!merchant) throw new Error(`Merchant ${target} is not registered.`);
+    if (!merchant) throw new Error(`Merchant ${target} is not registered. Run: npm run merchant -- list`);
     if (command === "enable" && (!merchant.stellarRecipient || merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null)) throw new Error("This store has not finished its setup (payout address and caps); it cannot be enabled by hand.");
     database.setMerchantStatus(target, command === "disable" ? "disabled" : "active");
     process.stdout.write(`${JSON.stringify({ updated: true, ...describe(target) }, null, 2)}\n`);
@@ -65,6 +73,19 @@ try {
     if (!target || !wanted) throw new Error(USAGE);
     const report = await switchMerchantNetwork({ db: database, config, merchantId: target, target: wanted.startsWith("stellar:") ? wanted : `stellar:${wanted}`, confirm: option("confirm") });
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  } else if (command === "rename") {
+    const name = option("name");
+    if (!target || name === undefined || name.startsWith("--")) throw new Error(USAGE);
+    const checked = validateStoreName(name);
+    if (!checked.ok) throw new Error(`Invalid name: 2 to 80 characters; letters, digits, spaces and simple punctuation (. , ' & - ( ) ! ?).`);
+    const before = describe(target);
+    database.setMerchantName(target, checked.name);
+    log("info", "merchant.display_name_changed", { merchantId: target, action: before.configuredBy === "env" ? "pinned_over_environment" : "owner_store" });
+    // Say plainly what decides the name from now on, instead of letting a restart look like it undid this.
+    const note = before.configuredBy === "env"
+      ? "Defined by this instance's environment: this name now wins over SETAREH_MERCHANT_NAME on every start. Update that variable too to keep them consistent."
+      : "Configured by the store owner: the name stays until the owner saves the setup page again.";
+    process.stdout.write(`${JSON.stringify({ updated: true, previousName: before.name, ...describe(target), note }, null, 2)}\n`);
   } else {
     throw new Error(USAGE);
   }

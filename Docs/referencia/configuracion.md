@@ -62,10 +62,12 @@ Hay dos maneras de registrar una tienda:
 
 `npm run merchant -- list` muestra las tiendas registradas, su red y el estado
 del cerrojo de pubnet; `limits`, `disable` y `enable` cambian topes o pausan una
-tienda; `network` la mueve de red (ver
-[Red por tienda y kill-switch](/operaciones/red-y-kill-switch/)). La dirección de
-cobro no se puede cambiar desde ese comando, y la red no se puede cambiar desde
-la página de configuración de la tienda.
+tienda; `rename` cambia el nombre que ven los agentes, y `network` la mueve de
+red (ver [Red por tienda y kill-switch](/operaciones/red-y-kill-switch/)). La
+dirección de cobro no se puede cambiar desde ese comando, y la red no se puede
+cambiar desde la página de configuración de la tienda. En la tienda del entorno,
+un nombre puesto con `rename` prevalece sobre `SETAREH_MERCHANT_NAME` desde ese
+momento.
 
 Cada tienda tiene su red. Toda tienda empieza en `stellar:testnet`.
 

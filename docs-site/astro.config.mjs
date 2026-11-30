@@ -80,7 +80,7 @@ export default defineConfig({
         },
         {
           label: 'Verificar',
-          items: [{ slug: 'seguridad' }, { slug: 'evidencia' }],
+          items: [{ slug: 'seguridad' }, { slug: 'seguridad/revision-d4' }, { slug: 'evidencia' }],
         },
       ],
     }),

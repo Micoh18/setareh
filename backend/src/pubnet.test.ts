@@ -440,7 +440,7 @@ test("the setup page cannot change the network and checks the payout account on 
     assert.match(String(errors.stellarRecipient), /red principal/);
     run.database.completeMerchantSetup({ shopDomain: SHOP_P, name: "Tienda Canario", stellarRecipient: run.addressP, maxOrderUsdc: 200, maxDayUsdc: 1_500 });
     assert.equal(run.database.getMerchant("tienda-canario")?.network, PUBNET, "saving the form leaves the network as it was");
-    const page = setupFormPage({ token: "t".repeat(43), merchant: run.database.getMerchant("tienda-canario")! });
+    const page = setupFormPage({ token: "t".repeat(43), merchant: run.database.getMerchant("tienda-canario")!, expiresAt: new Date(Date.now() + 60 * 60_000).toISOString() });
     assert.match(page, /red principal de Stellar \(pubnet, USDC real\)/);
     assert.ok(!/name="network"/.test(page), "the form has no network field");
   } finally { await run.close(); }

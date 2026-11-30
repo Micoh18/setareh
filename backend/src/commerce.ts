@@ -218,7 +218,7 @@ export class CommerceService {
   async searchCatalog(merchantId: string, query: string, limit: number) {
     const merchant = this.sellingMerchant(merchantId);
     const variants = await this.directory.clientFor(merchant).searchVariants(query, limit);
-    return { merchantId: merchant.id, store: merchant.shopDomain, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price }, availability: availability(variant, 1) })) };
+    return { merchantId: merchant.id, store: merchant.shopDomain, storeName: merchant.name, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price }, availability: availability(variant, 1) })) };
   }
 
   async checkAvailability(merchantId: string, variantId: string, quantity: number) {
