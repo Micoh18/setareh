@@ -7,8 +7,9 @@ description: Controles implementados, límites del MVP, amenazas tratadas y ries
 
 - La clave privada de la wallet compradora permanece en el runtime del agente.
 - La configuración acepta sólo `stellar:testnet` y `USDC` para el MVP.
-- Un quote congela importe Shopify, importe USDC, tasa, destinatario y
-  vencimiento.
+- Un quote congela importe Shopify, importe USDC, tasa y vencimiento. El
+  destinatario no se congela: es la dirección de cobro vigente de su tienda,
+  leída al pagar y al verificar (ver P3 del checklist).
 - Antes de completar Shopify, el backend compara los requisitos liquidados con
   red, activo, destinatario y monto exactos del quote.
 - Cada agente comprador se identifica con una clave ligada a una sola tienda.
@@ -70,10 +71,10 @@ incidente real documentado.
 | Agente intenta pagar más, con otro activo/red/destino o tras expirar el quote | El backend compara red, activo, destinatario, monto y vencimiento contra el quote congelado; tope por quote en el servidor; límite local en el cliente. | Los límites del lado agente los configura quien lo opera; el servidor sigue rechazando montos distintos al quote. |
 | Reintento concurrente crea dos órdenes o dos cargos | Una fila de pago y una orden por quote; reclamación atómica del settlement y de la creación de orden; `409` para un quote ya pagado. | Casos de infraestructura no probados pasan a conciliación, no se asumen como éxito. |
 | El facilitador no responde o responde `504` **después de haber enviado la transacción** | El quote queda en `payment_unknown`, bloqueado para nuevos pagos. Desde el 2026-11-20 un proceso interno lo concilia contra la red cada 30 segundos sin operador: si encuentra la transferencia, la verifica en Stellar RPC y en Horizon y crea la orden; si la autorización firmada expiró sin transferencia, lo cierra como impago; si en cinco minutos no hay decisión, lo deja en `manual_review`. `reconcile:payment` sigue existiendo para el caso manual (con `--tx` si el RPC ya no tiene el historial). Ocurrió el 2026-11-05 y el 2026-11-08. | El facilitador público no tiene SLA; un pago que la red no muestra en cinco minutos termina igualmente con una persona. |
-| Facilitador o RPC suplantados afirman un settlement que no ocurrió | Ninguna orden se crea por la respuesta del facilitador sola: el hash se consulta en Stellar RPC **y** en Horizon, y ambos deben mostrar una transferencia USDC del monto exacto al comercio en el mismo ledger. Un hash de otra red se rechaza en el acto; un hash con otro monto, fallido o que una de las dos fuentes contradice deja el quote en `manual_review`; un hash que ninguna fuente ve todavía espera hasta cinco minutos y después se escala. | Si RPC y Horizon fueran suplantados a la vez (o la URL de ambos en el servidor), la verificación no lo detectaría. Las URLs son configuración del servidor. |
+| Facilitador o RPC suplantados afirman un settlement que no ocurrió | Ninguna orden se crea por la respuesta del facilitador sola: el hash se consulta en Stellar RPC **y** en Horizon, y ambos deben mostrar una transferencia USDC del monto exacto al comercio en el mismo ledger. Un hash de otra red se rechaza en el acto; un hash con otro monto, fallido o que una de las dos fuentes contradice deja el quote en `manual_review`; un hash que ninguna fuente ve todavía espera hasta cinco minutos y después se escala. | Si RPC y Horizon fueran suplantados a la vez (o la URL de ambos en el servidor), la verificación no lo detectaría. Las URLs son configuración del servidor. Un facilitador que repita el hash de un pago anterior de la misma tienda y el mismo monto completa un segundo pedido: en el camino normal no se comprueba que el hash no pertenezca ya a otro quote (P2 del checklist). |
 | Shopify no responde o limita las llamadas | Cada llamada tiene un plazo; las lecturas reintentan con backoff acotado y `Retry-After`; crear y completar drafts no se reintenta nunca. | Un timeout al completar el draft deja el quote en `manual_review` hasta conciliar con `reconcile:order`. |
 | Shopify falla después de un settlement válido | Se conserva evidencia y el estado pasa a `manual_review`; el runbook impide reintentar el pago a ciegas. | No hay reembolso automático. |
-| Se filtran claves, datos personales o receipts | Lista permitida y filtros en los logs; respuestas `500` genéricas; `get_order_status` entrega un resumen; CI revisa los docs; [política de logs y retención](/operaciones/logs-y-retencion/). | Datos personales de quotes sin purga automática; snapshots del proveedor contienen la base; sin gestor de secretos ni DLP. |
+| Se filtran claves, datos personales o receipts | Lista permitida y filtros en los logs; respuestas `500` genéricas; `get_order_status` entrega un resumen; CI revisa los docs; [política de logs y retención](/operaciones/logs-y-retencion/). | La purga automática de correo y dirección espera 30 días (quote vencido) o 90 (orden creada) y no toca quotes en revisión; snapshots del proveedor contienen la base; sin gestor de secretos ni DLP. |
 | Instalación OAuth falsificada, repetida o con permisos insuficientes | El callback exige firma HMAC de Shopify, dominio `*.myshopify.com` anclado al configurado y un `state` de un solo uso que vence en 10 minutos; se verifican los scopes concedidos; los tokens se guardan cifrados. | Quien controle el entorno del servidor puede descifrar los tokens. |
 | Suplantación ante la persona dueña: alguien le envía un enlace de otra app haciéndose pasar por Setareh | El enlace legítimo lleva a la pantalla de permisos de Shopify con la app registrada y los scopes publicados; la [guía](/comercios/shopify/) dice qué no se pide nunca. | Setareh no puede impedir que quien administra la tienda apruebe otra app; el control es la guía y el canal privado. |
 | Desinstalación no propagada | El webhook `app/uninstalled` firmado borra los tokens; Shopify ya los revocó, así que cualquier llamada falla igual. | Si la suscripción al webhook se pierde, el registro local queda activo con tokens inútiles hasta que una llamada falle o un operador lo revoque. |
@@ -110,6 +111,423 @@ la tienda; tokens entregados por chat o correo; claves de ninguna wallet;
 datos de clientes de la tienda más allá de la dirección y el correo que la
 persona compradora entrega para su propia orden.
 
+## Checklist de revisión del flujo de pago
+
+Esta lista es para quien revisa el flujo de pago desde fuera del proyecto. Cada
+ítem es una afirmación que puede ser falsa, con el código que la implementa, la
+prueba que la demuestra, cómo reproducirla y lo que no cubre. No repite el
+modelo de amenazas de arriba: lo concreta en cosas comprobables. El informe se
+escribe en la [plantilla de revisión](/seguridad/revision-d4/).
+
+- **Commit revisado:** [`4dbcb50`](https://github.com/Micoh18/setareh/tree/4dbcb50d3ccd97f9848618d10c3721a61b020faa)
+  (`main` del 2026-11-30). Todos los enlaces a código apuntan a ese commit.
+- **Red:** sólo `stellar:testnet`. El soporte de `stellar:pubnet` y su
+  kill-switch están en desarrollo en una rama aparte; sus ítems se marcan
+  "en implementación" y se completarán contra ese cambio.
+- **Pruebas:** desde `backend/`, con Node 22 o superior: `npm ci && npm test`
+  (97 pruebas, todas en verde en el commit revisado). Una prueba sola:
+  `node ./node_modules/tsx/dist/cli.mjs --test --test-name-pattern="<nombre>" src/<archivo>.test.ts`.
+  Las pruebas no tocan la red: usan dobles de Stellar RPC, Horizon, el
+  facilitador y Shopify ([`chain-double.test-support.ts`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/chain-double.test-support.ts)).
+- **Contra el servicio público** (`https://api.setareh.site`, tienda
+  Art.esmako, USDC de testnet sin valor): hace falta una clave de agente, que
+  el operador emite para la revisión, y una wallet de testnet con USDC. La guía
+  [Reproducir el piloto](/agentes/reproducir-el-piloto/) explica cómo
+  prepararla; `npm run demo:pay -- <quoteId>` paga un quote sin agente.
+
+Estado de cada ítem en el commit revisado: **se cumple**, **se cumple con
+límites** (el límite está escrito en el ítem), **no se cumple** o **en
+implementación**.
+
+| # | Área | Estado |
+| --- | --- | --- |
+| P1 | Verificación en RPC y Horizon antes de completar | Se cumple con límites |
+| P2 | Un hash liquida un solo quote | **No se cumple** |
+| P3 | Lo liquidado coincide con el quote (red, activo, destino, monto) | Se cumple con límites |
+| P4 | Hash de otra red, inexistente, con otro monto o visto por una sola fuente (F15–F17) | Se cumple con límites |
+| P5 | Idempotencia por quote, incluido el reintento concurrente | Se cumple con límites |
+| P6 | Topes por orden y por día antes de crear el draft | Se cumple con límites |
+| P7 | Kill-switch de pubnet | En implementación |
+| P8 | Detener una tienda hoy (`merchant disable`) | Se cumple con límites; sin prueba de la parte de pago |
+| P9 | `payment_unknown` y worker de conciliación (F14) | Se cumple con límites |
+| P10 | Secretos: cuáles hay, dónde viven, cuáles nunca toca el servicio | Se cumple con límites |
+| P11 | Logs redactados y retención de datos personales | Se cumple con límites |
+| P12 | Aislamiento entre tiendas por clave de agente | Se cumple con límites |
+| P13 | Cada quote se paga a la dirección de su tienda | Se cumple con límites |
+| P14 | Errores `500` sin texto interno | Se cumple; sin prueba automática |
+| P15 | Preflight de protocolo | Se cumple con límites |
+| P16 | Sólo testnet; pubnet con topes duros | En implementación |
+
+### P1 · Verificación en RPC y Horizon antes de completar
+
+- **Afirmación.** Ninguna orden de Shopify se completa hasta que Stellar RPC y
+  Horizon, consultados por separado, encuentran la misma transacción exitosa,
+  en el mismo ledger, con una transferencia del contrato USDC de testnet del
+  monto exacto del quote a la dirección de su tienda. Si una fuente lo
+  contradice (monto, destino, transacción fallida, ledgers distintos) el quote
+  pasa a `manual_review`; si una fuente no lo ve aún o no responde, queda
+  pendiente.
+- **Código.** [`verifySettlement`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/settlement-verification.ts#L30)
+  combina [`lookupTransaction`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/stellar-settlement.ts#L76)
+  (eventos SEP-41 de la transacción en RPC) y
+  [`lookupTransactionOnHorizon`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/stellar-horizon.ts#L67)
+  (`asset_balance_changes` de sus operaciones). La puerta está en
+  [`placePaidOrder`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L290):
+  sin `verified_at` no se reclama la creación de la orden.
+- **Pruebas.** `settlement-worker.test.ts`: "verifySettlement: verified only
+  when RPC and Horizon agree; a contradiction wins over a missing record;
+  errors are pending", "Horizon lookup matches the asset by its contract
+  address and the amount in units", "the happy path verifies on both readers
+  inside the request and creates the order".
+- **Reproducir.** `--test-name-pattern="verifySettlement|Horizon lookup|happy path"`
+  en `src/settlement-worker.test.ts`. En testnet: tras una compra,
+  `GET /v1/orders/<quoteId>` devuelve `payment.verification` con `verdict`,
+  `ledger` y lo que dijo cada fuente; el hash se puede contrastar en cualquier
+  explorador de testnet.
+- **Qué no cubre.** No se comprueba quién pagó ni que la transacción sea
+  posterior al quote: cualquier transferencia del monto exacto a la tienda
+  sirve (ver P2). Si RPC y Horizon fueran suplantados a la vez, o sus URLs de
+  configuración apuntaran a un servidor hostil, la verificación no lo detecta.
+  No hay prueba con un activo distinto de USDC del lado de RPC; el de Horizon
+  sí la tiene.
+
+### P2 · Un hash liquida un solo quote
+
+- **Afirmación.** Una transacción de Stellar sólo puede liquidar un quote.
+- **Estado: no se cumple en el camino normal de pago.** La regla existe sólo en
+  la conciliación: [`recordReconciledSettlement`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L262)
+  y [`reconcileUnknownPayment`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/payment-reconciliation.ts#L33)
+  rechazan un hash que ya pertenece a otro quote. El camino normal,
+  [`recordSettlement`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L276),
+  guarda el hash que informa el facilitador sin esa comprobación, y la columna
+  `payment.stellar_transaction_hash` no es única
+  ([esquema](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/db.ts#L120)).
+  Como P1 no exige pagador ni que la transacción sea posterior al quote, un
+  facilitador que repita el hash de un pago anterior de la misma tienda y el
+  mismo monto completa un segundo pedido sin un segundo pago. Se reprodujo con
+  los dobles de red el 2026-11-30: dos quotes de 10 USDC, un solo hash, dos
+  órdenes completadas.
+- **Pruebas.** Sin prueba automática del camino normal. La conciliación sí la
+  tiene: `payment-unknown.test.ts`, "reconciliation refuses to pick between two
+  matching transfers or reuse another quote's" y "a reconciled settlement
+  completes the order once; an unpaid verdict frees nothing to charge".
+- **Reproducir.** `grep -n getQuoteIdByTransaction backend/src/*.ts`: fuera de
+  `db.ts` sólo aparece en la conciliación (`commerce.ts` línea 266,
+  `reconcile-payment.ts`, `settlement-worker.ts`), no en `recordSettlement`.
+- **Qué no cubre.** Exige un facilitador defectuoso o malicioso: un comprador
+  no puede hacerlo solo. Es justamente la amenaza que la verificación doble
+  pretende cubrir, así que debe corregirse antes de cualquier pago en mainnet.
+
+### P3 · Lo liquidado coincide con el quote
+
+- **Afirmación.** Antes de registrar un pago, los requisitos que el facilitador
+  dice haber liquidado (red, activo, destinatario, monto en unidades) son
+  exactamente los del quote; si no, no se registra pago y el quote pasa a
+  `manual_review`.
+- **Código.** [`assertSettlementMatchesQuote`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L407),
+  llamado desde `recordSettlement`; si falla,
+  [`onAfterSettle`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L262)
+  deja el quote en `manual_review` (`payment.unrecorded` en el log).
+- **Pruebas.** `db.test.ts`: "rejects a settled payload whose Stellar
+  requirements differ from its quote"; `payment-safety.test.ts`: "a settlement
+  that cannot be recorded parks the quote in manual review without ordering".
+- **Reproducir.** `--test-name-pattern="rejects a settled payload"` en
+  `src/db.test.ts` y `--test-name-pattern="cannot be recorded"` en
+  `src/payment-safety.test.ts`.
+- **Qué no cubre.** Compara lo que el propio facilitador declara; la prueba
+  real es P1. El destinatario no queda congelado en el quote: es la dirección
+  **actual** de la tienda, leída al pagar y otra vez al verificar
+  ([`recipientFor`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L83);
+  la tabla `quote` no guarda destinatario). Si la tienda cambia su dirección
+  entre el pago y la verificación, un pago correcto termina en `manual_review`
+  (falla hacia el lado seguro, pero falla).
+
+### P4 · Hash de otra red, inexistente, con otro monto o visto por una sola fuente
+
+- **Afirmación.** (F16) Si el facilitador informa un settlement en otra red, se
+  responde `409` en el acto, no se registra pago y el quote pasa a
+  `manual_review`. (F15) Un hash que ninguna fuente ve no crea orden y a los
+  cinco minutos se escala. (F15b) Un hash que sólo una fuente ve no crea orden.
+  (F17) Un hash con otro monto se rechaza de inmediato.
+- **Código.** Red: [`onAfterSettle`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L269)
+  y [`rejectSettlementNetwork`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L152).
+  El resto: P1 y [`verifyAndPlace`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/settlement-worker.ts#L110).
+- **Pruebas.** `settlement-worker.test.ts`: "F15: the facilitator answers OK
+  with a hash the network never shows; no order is created and the quote is
+  held after the deadline", "F15b: a hash that only one reader sees never
+  completes the order until both agree", "F16: a hash from another network is
+  refused on the spot: no payment is recorded and the quote goes to manual
+  review", "F17: a hash whose transfer carries another amount is contradicted
+  by both readers; the quote is held immediately".
+- **Reproducir.** `--test-name-pattern="^F1[4-7]" src/settlement-worker.test.ts`
+  (6 pruebas, incluye las dos F14 de P9).
+- **Qué no cubre.** F16 depende de que el facilitador declare la red. Si la
+  omite o declara testnet con un hash de mainnet, el rechazo no es inmediato:
+  el RPC y el Horizon de testnet no lo encuentran, y el quote cae en el caso
+  F15 (`manual_review` a los cinco minutos, sin orden).
+
+### P5 · Idempotencia por quote, incluido el reintento concurrente
+
+- **Afirmación.** Un quote se liquida una vez y crea una orden. Un reintento
+  tras el pago responde `409` sin llamar al facilitador; dos pagos simultáneos
+  del mismo quote terminan en un settlement y un `409`; dos intentos de crear
+  la orden crean una.
+- **Código.** Reclamación atómica del settlement
+  ([`claimPaymentSubmission`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/db.ts#L443),
+  `UPDATE … WHERE status = 'payment_required' AND expires_at > ?`) desde
+  [`onBeforeSettle`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L252),
+  que aborta el settlement si pierde. Reclamación de la orden
+  ([`claimShopifyOrderCreation`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/db.ts#L502)).
+  `payment.quote_id` y `orders.quote_id` son `UNIQUE`. Guarda previa en memoria
+  ([`paying`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L307)).
+- **Pruebas.** `isolation.test.ts`: "I5: retrying a paid quote is refused (409)
+  with one settlement and one order", "I6: two simultaneous payments of the
+  same quote settle once; the other gets 409". `payment-safety.test.ts`: "two
+  requests that both pass the route guard can claim settlement only once", "a
+  lost settlement claim stops the facilitator call instead of being logged and
+  ignored", "a paid retry after success neither settles nor orders again".
+  `db.test.ts`: "claims Shopify completion once when paid-order retries
+  overlap". `agent-mcp.test.ts`: "the buyer-side MCP exposes the evaluator
+  tools, relays the request id and reports a repeated payment as rejected
+  before signing".
+- **Reproducir.** `--test-name-pattern="^I[56]:" src/isolation.test.ts` y
+  `src/payment-safety.test.ts` entero. En testnet: pagar un quote y repetir
+  `npm run demo:pay -- <quoteId>`; la segunda vez responde `409` antes de
+  firmar y `GET /v1/orders/<quoteId>` muestra la misma orden y el mismo hash.
+- **Qué no cubre.** La garantía es de una sola instancia con una sola base
+  SQLite; el conjunto `paying` vive en memoria. Con varias instancias sobre la
+  misma base seguiría valiendo la reclamación en la base, no la guarda en
+  memoria. No impide que un mismo hash liquide dos quotes distintos (P2).
+
+### P6 · Topes por orden y por día antes de crear el draft
+
+- **Afirmación.** Un quote que supera el tope por orden de su tienda, o que
+  haría superar su tope del día (UTC), responde `402` sin requisitos de pago y
+  sin crear un draft en Shopify. El tope diario cuenta lo pagado, lo que está
+  en vuelo y los quotes sin pagar que aún pueden pagarse.
+- **Código.** [`assertWithinLimits`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L91),
+  llamado en [`createQuote`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L182)
+  con el precio del catálogo antes del draft y otra vez con el total de
+  Shopify; [`committedUsdc`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/db.ts#L299).
+  El tope por orden se vuelve a comprobar al pagar
+  ([`getPayableQuote`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L201)).
+- **Pruebas.** `isolation.test.ts`: "I3: an order above the store's per-order
+  cap is refused before quoting (402)", "I4: orders beyond the store's per-day
+  cap are refused (402), per store and per UTC day".
+- **Reproducir.** `--test-name-pattern="^I[34]:" src/isolation.test.ts`. En
+  testnet: `GET /v1/merchants/<merchantId>` muestra los topes; un quote por
+  encima responde `402` con `order_limit_exceeded` o `daily_limit_exceeded`.
+- **Qué no cubre.** Los topes están en USDC calculados con la tasa configurada
+  del despliegue, no con una tasa de mercado. La segunda comprobación ocurre
+  después de crear el draft: si dos quotes simultáneos caben en la primera y
+  no en la segunda, el rechazado deja un draft huérfano en Shopify (no se
+  cobra nada; no hay prueba de concurrencia de topes). Un quote creado antes
+  de medianoche UTC cuenta en el día en que se creó aunque se pague después.
+
+### P7 · Kill-switch de pubnet
+
+- **Estado: en implementación, no revisable todavía.** El mecanismo que
+  devuelve una tienda de `stellar:pubnet` a testnet con un comando, y el
+  cierre global por variable de entorno, están en desarrollo. Este ítem se
+  completará con su código, sus pruebas y el comando exacto cuando ese cambio
+  exista en `main`. Hasta entonces, lo único que existe es P8.
+
+### P8 · Detener una tienda hoy (`merchant disable`)
+
+- **Afirmación.** `npm run merchant -- disable <merchantId>` detiene en el acto
+  los quotes nuevos de esa tienda y los pagos de sus quotes aún sin pagar;
+  los pagos ya en vuelo terminan y crean su orden. Desinstalar la app en
+  Shopify hace lo mismo.
+- **Código.** [`merchant.ts`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/merchant.ts#L42);
+  [`sellingMerchant`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L62)
+  (cotizar y pagar exigen tienda activa); `placePaidOrder` usa la tienda sin
+  exigir que esté activa.
+- **Pruebas.** `shopify-oauth.test.ts`: "HTTP install, callback and uninstall
+  webhook routes" comprueba que la tienda desinstalada queda `disabled`. Sin
+  prueba automática de que un quote sin pagar de una tienda deshabilitada ya
+  no puede pagarse, ni de que un pago en vuelo termina.
+- **Reproducir.** Leer `sellingMerchant` y `getPayableQuote`. En una copia
+  local: crear un quote, `npm run merchant -- disable <merchantId>` y pagarlo;
+  responde `409` `merchant_not_enabled`.
+- **Qué no cubre.** No cambia de red; es un apagado de la tienda, no el
+  kill-switch de la adenda. No hay apagado global con un solo comando; se
+  deshabilita tienda por tienda.
+
+### P9 · `payment_unknown` y worker de conciliación
+
+- **Afirmación.** Si el facilitador no da una respuesta definitiva, el quote
+  queda en `payment_unknown` y no acepta otro pago. Un proceso interno lo
+  revisa cada 30 segundos contra la red: si encuentra la transferencia, la
+  verifica en RPC y Horizon (P1) y crea la orden; si la autorización firmada
+  venció sin transferencia, lo cierra como `payment_failed`; si hay más de una
+  transferencia candidata o datos inconsistentes, `manual_review`; si en cinco
+  minutos no hay decisión, `manual_review`. Un quote en `payment_submitted` o
+  `creating_shopify_order` por más de cinco minutos (proceso reiniciado) se
+  retoma solo.
+- **Código.** [`runSettlementTick`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/settlement-worker.ts#L43),
+  [`reconcileUnknown`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/settlement-worker.ts#L82),
+  [`reconcileUnknownPayment`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/payment-reconciliation.ts#L33).
+  Plazos en [`config.ts`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/config.ts#L130)
+  (`SETAREH_SETTLEMENT_MAX_UNKNOWN_MS`, 5 min; intervalo 30 s).
+- **Pruebas.** `settlement-worker.test.ts`: "F14: the facilitator settles
+  on-chain but answers 504; the worker completes the order from the network
+  alone, within the deadline", "F14b: a payment_unknown quote whose
+  authorization expired with no transfer is closed as payment_failed, and a
+  stuck one past the deadline is escalated", "the worker resumes interrupted
+  settlements and orders, and purges personal data on its schedule".
+  `payment-unknown.test.ts` (10 pruebas, entre ellas "a facilitator that fails
+  without a definite answer holds the quote as payment_unknown",
+  "reconciliation declares a quote unpaid only after the buyer's authorization
+  expired", "reconciliation sends inconsistent or unverifiable cases to an
+  operator"). `operations.test.ts`: las dos pruebas "F11".
+- **Reproducir.** `src/payment-unknown.test.ts` entero y
+  `--test-name-pattern="^F14|worker resumes" src/settlement-worker.test.ts`.
+  Cómo actúa una persona después: [Estados y recuperación](/operaciones/estados-y-recuperacion/).
+- **Qué no cubre.** El worker sólo corre cuando el servicio sirve HTTP (el
+  despliegue público lo hace; un MCP local por stdio no). Los cinco minutos se
+  cuentan desde el último cambio de estado y se cumplen en la siguiente pasada
+  (hasta 30 s más). Un quote ya en `manual_review` deja de vigilarse: si la
+  transferencia aparece después, la concilia una persona con
+  `reconcile:payment`. El plazo de la autorización firmada lo decide la wallet
+  compradora, no el servidor.
+
+### P10 · Secretos
+
+- **Afirmación.** El servicio no tiene ni recibe ninguna clave privada de
+  Stellar: ni la de la wallet compradora ni la de la tienda. Los secretos que
+  sí guarda son el de cada app de Shopify y la clave de cifrado de tokens
+  (entorno del despliegue), los tokens OAuth de cada tienda (base de datos,
+  cifrados con AES-256-GCM ligados a la tienda) y el hash SHA-256 de cada
+  clave de agente.
+- **Código.** Las únicas lecturas de `AGENT_STELLAR_PRIVATE_KEY` están en el
+  lado comprador ([`agent-wallet.ts`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/agent-wallet.ts),
+  `agent-mcp.ts`, `demo-agent.ts`); el servidor (`index.ts`, `http.ts`,
+  `commerce.ts`) no la importa. Claves de agente:
+  [`hashAgentKey`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/agent-keys.ts#L14).
+  Tabla completa en [Secretos](#secretos-qué-existe-y-quién-lo-custodia).
+- **Pruebas.** `isolation.test.ts`: "agent keys are stored as hashes and never
+  written to the log". `shopify-oauth.test.ts`: "token cipher round-trips and
+  binds ciphertext to its shop", "completes an install once and stores only
+  encrypted tokens". `security.test.ts`: "the agent payment CLI redacts its
+  wallet secret when a request fails". `db.test.ts`: "migrates a pre-existing
+  merchant table without persisting Shopify secrets".
+- **Reproducir.** `grep -ln "AGENT_STELLAR_PRIVATE_KEY\|fromSecret" backend/src/*.ts`
+  lista sólo los tres archivos del lado comprador. Las pruebas:
+  `src/security.test.ts` y
+  `--test-name-pattern="token cipher|encrypted tokens" src/shopify-oauth.test.ts`.
+- **Qué no cubre.** No hay gestor de secretos ni rotación automática; la clave
+  de cifrado vive en el entorno del servidor junto a la base. Las claves de
+  agente no vencen. Los snapshots del volumen contienen la base con tokens
+  cifrados.
+
+### P11 · Logs y retención
+
+- **Afirmación.** Cada línea de log es JSON con campos de una lista permitida;
+  todo texto se filtra contra correos, seeds Stellar, tokens Shopify,
+  credenciales `Bearer`/`Basic`, claves de agente completas y blobs largos
+  (pagos firmados, XDR). Correo y dirección de envío se borran solos a los 30
+  días de vencido un quote sin orden y a los 90 de creada la orden, junto con
+  el receipt crudo del facilitador en el segundo caso.
+- **Código.** [`ALLOWED_FIELDS`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/log.ts#L31)
+  y [`SCRUBBERS`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/log.ts#L39);
+  [`purgePersonalData`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/db.ts#L585),
+  ejecutado una vez al día por el worker (`SETAREH_RETENTION_AUTO`, activo por
+  defecto) o con `npm run purge -- --apply`.
+- **Pruebas.** `log.test.ts`: "scrub masks emails, Stellar secrets, Shopify
+  tokens, credentials and encoded blobs", "log keeps only allowlisted fields
+  and tags lines with the active correlation ID", "a full paid purchase logs
+  every step under its request ID without buyer data or payment secrets".
+  `db.test.ts`: "purges buyer email, address and raw receipt only after the
+  retention window, never for quotes an operator still needs".
+- **Reproducir.** `src/log.test.ts` entero y `--test-name-pattern="purges buyer"
+  src/db.test.ts`. Política completa en [Logs y retención](/operaciones/logs-y-retencion/).
+- **Qué no cubre.** El filtro es por patrones: un secreto con otro formato que
+  llegue dentro del campo `message` sólo se trunca a 300 caracteres. Las
+  direcciones públicas Stellar sí se registran. La retención del stream de
+  logs es la del proveedor. Los quotes en `manual_review` o `payment_unknown`
+  no se purgan hasta que una persona los cierre.
+
+### P12 · Aislamiento entre tiendas por clave de agente
+
+- **Afirmación.** Toda ruta `/v1` exige una clave de agente; la tienda sale de
+  la clave. Nombrar otra tienda, o leer o pagar un quote u orden de otra
+  tienda, responde `401` antes de entregar un desafío de pago o llamar al
+  facilitador. La creación de quotes está limitada por clave y por tienda por
+  hora, con el contador en la base.
+- **Código.** [Middleware `/v1`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L198),
+  [`merchantOf`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L211),
+  [`assertOwns`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L219),
+  [`throttleQuotes`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L225),
+  [`authenticateAgentKey`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/agent-keys.ts#L30).
+- **Pruebas.** `isolation.test.ts`: "I1: a key of one store cannot quote in
+  another (401)", "I2: a key of one store cannot pay another store's quote
+  (401), and each quote pays its own store", "the quote rate limit is per agent
+  and survives a restart of the service", "repeated requests without a valid
+  key are throttled per address".
+- **Reproducir.** `--test-name-pattern="^I[12]:|rate limit|throttled per address"
+  src/isolation.test.ts`. En testnet: `curl -i https://api.setareh.site/v1/catalog`
+  sin cabecera `Authorization` responde `401`.
+- **Qué no cubre.** `SETAREH_AGENT_AUTH=off` desactiva toda la autenticación
+  de `/v1` y sólo deja un `warn` en el log al arrancar; nada impide arrancar
+  así en una dirección pública; `/health` dice `agentAuth`. Las claves no vencen ni rotan; se revocan a
+  mano. Una ruta nueva que olvide `assertOwns` no estaría cubierta.
+
+### P13 · Cada quote se paga a la dirección de su tienda
+
+- **Afirmación.** El desafío `402` de un quote nombra como `payTo` la dirección
+  de cobro de su tienda, y la verificación exige esa misma dirección. La
+  dirección sólo la fija la tienda en su página de configuración; el entorno
+  del servidor no la sobrescribe.
+- **Código.** [`recipientFor`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L83),
+  usado en las [rutas x402](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L292)
+  y en [`expectedSettlement`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/commerce.ts#L109).
+- **Pruebas.** `isolation.test.ts`: "I2: a key of one store cannot pay another
+  store's quote (401), and each quote pays its own store", "a store that set
+  its own payout address is never overwritten by the environment".
+  `merchant-setup.test.ts`: "a second store installs with its own app, sets
+  its payout address and caps, and only then sells", "the payout account check
+  asks Horizon whether the account exists and trusts USDC".
+- **Reproducir.** `--test-name-pattern="^I2:|never overwritten" src/isolation.test.ts`.
+- **Qué no cubre.** La dirección no se congela en el quote (ver P3). Quien
+  controle la sesión de Shopify de la tienda puede cambiarla; no hay
+  confirmación por un segundo canal.
+
+### P14 · Errores `500` sin texto interno
+
+- **Afirmación.** Una respuesta `500` nunca devuelve el texto del error
+  interno, que puede venir de Shopify o del facilitador; el detalle queda en
+  el log redactado bajo el `correlationId`.
+- **Código.** [Manejador de errores](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/http.ts#L348).
+- **Pruebas.** Sin prueba automática.
+- **Reproducir.** Leer las líneas 355 a 360 del manejador.
+- **Qué no cubre.** Los errores `4xx` sí devuelven su mensaje. Se clasifican
+  por expresión regular sobre el texto del error, así que un error interno
+  cuyo texto contenga, por ejemplo, "limit" o "not found" sale como `409` o
+  `404` con ese texto.
+
+### P15 · Preflight de protocolo
+
+- **Afirmación.** Al arrancar, en `doctor -- --verify` y en `/health`, el
+  servicio compara la versión de protocolo que anuncian RPC y Horizon con la
+  que esta versión probó (30) y avisa si la red va por delante.
+- **Código.** [`checkProtocol`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/stellar-preflight.ts#L26).
+- **Pruebas.** `settlement-worker.test.ts`: "protocol preflight reports both
+  readers and flags a network newer than the tested version".
+- **Reproducir.** `curl https://api.setareh.site/health`.
+- **Qué no cubre.** Es un aviso: no bloquea cotizaciones ni pagos.
+
+### P16 · Sólo testnet; pubnet con topes duros
+
+- **Afirmación hoy.** El servicio se niega a arrancar con una red distinta de
+  `stellar:testnet`
+  ([`loadConfig`](https://github.com/Micoh18/setareh/blob/4dbcb50d3ccd97f9848618d10c3721a61b020faa/backend/src/config.ts#L82)),
+  y una tienda marcada con otra red no cotiza ni cobra (`sellingMerchant`).
+  Sin prueba automática del rechazo al arrancar.
+- **Estado: en implementación, no revisable todavía.** Red por tienda y por
+  quote, topes duros de 5 USDC por orden y 20 USDC por día en pubnet,
+  cerrojo de despliegue y activación con confirmación. Se completará contra
+  ese cambio.
+
 ## Riesgos abiertos (2026-11-24)
 
 1. Facilitador x402 público sin SLA que puede liquidar y responder `504`. La
@@ -126,6 +544,13 @@ persona compradora entrega para su propia orden.
    privado; no vencen solas ni rotan.
 7. Quien controle la sesión de Shopify de una tienda puede cambiar su
    dirección de cobro; no hay confirmación por un segundo canal.
+8. Un mismo hash de Stellar puede liquidar dos quotes de la misma tienda y el
+   mismo monto si el facilitador lo informa dos veces: el camino normal de
+   pago no comprueba que el hash ya pertenezca a otro quote ni quién pagó
+   (P2 del checklist). Añadido el 2026-11-30; debe cerrarse antes de
+   cualquier pago en mainnet.
+9. El destinatario de un quote no se congela al cotizar (P3 del checklist).
+   Añadido el 2026-11-30.
 
 Cerrado el 2026-11-24 (entregable D2): el riesgo 3 de la lista del 2026-11-20,
 "rate limit en memoria y sin autenticación de agentes". Los riesgos 4, 5 y 6
