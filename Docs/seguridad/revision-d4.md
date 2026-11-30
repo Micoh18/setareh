@@ -18,7 +18,7 @@ De este informe depende si la tienda piloto hace un canario en
 | Revisor | Por confirmar (capítulo Stellar Chile, ajeno al proyecto) |
 | Fecha de solicitud | 2026-12-01 |
 | Fecha de respuesta pedida | 2026-12-04 |
-| Commit revisado | [`4dbcb50`](https://github.com/Micoh18/setareh/tree/4dbcb50d3ccd97f9848618d10c3721a61b020faa) |
+| Commit revisado | [`7b3dd67`](https://github.com/Micoh18/setareh/tree/7b3dd678372671d7aa13cd8ade5850c421317d3f) |
 | Checklist | [Checklist de revisión del flujo de pago](/seguridad/#checklist-de-revisión-del-flujo-de-pago) |
 | Fecha del informe | Pendiente |
 | Veredicto | Pendiente |
@@ -31,9 +31,12 @@ y por día, el manejo de `payment_unknown`, el aislamiento entre tiendas, los
 secretos y los logs, tal como están en el commit revisado.
 
 Fuera: la wallet y el agente de la persona compradora, la seguridad de Shopify
-y del facilitador x402, la infraestructura del proveedor de despliegue y el
-código de `stellar:pubnet` y del kill-switch, que aún no existe en `main`
-(ítems P7 y P16; se revisarán en una segunda pasada).
+y del facilitador x402, y la infraestructura del proveedor de despliegue.
+
+El código de `stellar:pubnet` y del kill-switch (ítems P7 y P16) ya está en el
+commit revisado y entra en el alcance. Está apagado: ninguna tienda ha estado
+en pubnet y no se ha hecho ningún pago en mainnet, así que esos dos ítems se
+revisan sobre el código y sus pruebas, no sobre un pago real.
 
 Quien revisa puede ampliar o reducir este alcance; si lo hace, lo dice aquí.
 
@@ -51,7 +54,7 @@ el checklist; el resultado es del revisor.
 | P4 | Hash de otra red, inexistente, con otro monto o visto por una sola fuente | Se cumple con límites | Pendiente | |
 | P5 | Idempotencia por quote y reintento concurrente | Se cumple con límites | Pendiente | |
 | P6 | Topes por orden y por día antes del draft | Se cumple con límites | Pendiente | |
-| P7 | Kill-switch de pubnet | En implementación | No revisable todavía | |
+| P7 | Kill-switch de pubnet | Se cumple con límites; nunca ejecutado contra pubnet | Pendiente | |
 | P8 | Detener una tienda (`merchant disable`) | Se cumple con límites | Pendiente | |
 | P9 | `payment_unknown` y worker de conciliación | Se cumple con límites | Pendiente | |
 | P10 | Secretos | Se cumple con límites | Pendiente | |
@@ -60,7 +63,7 @@ el checklist; el resultado es del revisor.
 | P13 | Cada quote se paga a la dirección de su tienda | Se cumple con límites | Pendiente | |
 | P14 | Errores `500` sin texto interno | Se cumple; sin prueba automática | Pendiente | |
 | P15 | Preflight de protocolo | Se cumple con límites | Pendiente | |
-| P16 | Sólo testnet; pubnet con topes duros | En implementación | No revisable todavía | |
+| P16 | Red por tienda y por quote; pubnet apagado, con tres cerrojos y topes duros | Se cumple con límites; nunca ejecutado contra pubnet | Pendiente | |
 
 ## Hallazgos fuera del checklist
 
