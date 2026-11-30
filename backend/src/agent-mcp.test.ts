@@ -7,6 +7,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Keypair } from "@stellar/stellar-sdk";
 import { createAgentMcpServer } from "./agent-mcp.js";
+import { agentVersion } from "./agent-package.js";
 import { captureLogs } from "./log.js";
 
 const API = "https://api.example.test";
@@ -41,6 +42,9 @@ test("the buyer-side MCP exposes the evaluator tools, relays the request id and 
     const instructions = client.getInstructions() ?? "";
     assert.match(instructions, /mismo quoteId/, "the pilot playbook tells the agent to retry with the same quote");
     assert.match(instructions, /06-reintento\.json/, "the evidence file names live in the server, not in the person's message");
+    assert.match(instructions, /\.\/evidencia/, "evidence goes to the folder the person works in, not to a clone of the repository");
+    assert.doesNotMatch(instructions, /backend\/|git rev-parse/);
+    assert.equal(client.getServerVersion()?.version, agentVersion(), "the version reported is the published package's");
     assert.match(tools.find((tool) => tool.name === "pay_and_place_order")?.description ?? "", /pagar otra vez/);
 
     const catalog = (await client.callTool({ name: "search_catalog", arguments: { query: "evaluador" } })).structuredContent as { products: Array<{ product: { title: string } }> };

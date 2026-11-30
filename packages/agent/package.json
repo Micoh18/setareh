@@ -1,0 +1,48 @@
+{
+  "name": "setareh-agent",
+  "version": "0.3.0",
+  "description": "Agente comprador de Setareh para Claude Code: wallet Stellar testnet local, pagos x402 en USDC y servidor MCP.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "setareh-agent": "dist/agent-cli.js"
+  },
+  "files": [
+    "dist",
+    "npm-shrinkwrap.json"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Micoh18/setareh.git",
+    "directory": "packages/agent"
+  },
+  "homepage": "https://docs.setareh.site",
+  "keywords": [
+    "setareh",
+    "stellar",
+    "x402",
+    "mcp",
+    "usdc",
+    "shopify"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "prepack": "npm run build",
+    "smoke:pack": "node scripts/smoke-pack.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.3.1",
+    "@stellar/stellar-sdk": "17.4.0",
+    "@x402/fetch": "2.30.0",
+    "@x402/stellar": "2.30.0",
+    "dotenv": "17.4.2",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "axios": "1.20.0"
+  }
+}

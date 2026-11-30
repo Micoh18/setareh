@@ -104,20 +104,37 @@ seguro de pago. No expone el receipt crudo del facilitador.
 
 Las herramientas anteriores las sirve el backend del comercio y necesitan
 sus credenciales de Shopify. Para un agente que **compra** desde otra máquina
-el repositorio incluye un segundo servidor, `backend/src/agent-mcp.ts`, que
-habla con la API pública por HTTPS y firma los pagos x402 con la wallet de
-`backend/agent.env`. No necesita credenciales de Shopify y nunca devuelve la
-clave secreta al agente.
+hay un segundo servidor que habla con la API pública por HTTPS y firma los
+pagos x402 con una wallet local. No necesita credenciales de Shopify y nunca
+devuelve la clave secreta al agente.
 
-Claude Code lo detecta solo gracias al archivo `.mcp.json` de la raíz del
-repositorio. Para otro cliente MCP por `stdio`:
+Se distribuye como el paquete npm `setareh-agent`, con versión fija:
+
+```sh
+npx -y setareh-agent@0.3.0 init
+```
+
+`init` genera la wallet testnet en la máquina (la clave secreta queda en
+`~/.setareh/agent.env`, o en el archivo que indique `SETAREH_AGENT_ENV_FILE`,
+y nunca se imprime), valida la clave de agente contra el servicio, fondea la
+cuenta con Friendbot, crea la trustline a USDC, cambia XLM de prueba por USDC
+en el DEX de testnet (o, si no hay ruta, muestra la dirección para el faucet
+de Circle y espera) y registra el servidor en Claude Code a nivel de usuario.
+Es idempotente: una segunda corrida reutiliza la wallet y deja un solo
+registro. `check` corre el mismo chequeo que la herramienta `check_setup`, con
+código de salida distinto de cero si algo falla. Para otro cliente MCP por
+`stdio`:
 
 ```toml
 [mcp_servers.setareh]
-command = "node"
-args = ["backend/node_modules/tsx/dist/cli.mjs", "backend/src/agent-mcp.ts"]
-cwd = "C:/ruta/a/setareh"
+command = "npx"
+args = ["-y", "setareh-agent@0.3.0", "mcp"]
 ```
+
+En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
+"setareh-agent@0.3.0", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
+de `backend/agent.env`.
 
 | Herramienta | Qué hace |
 | --- | --- |
@@ -132,6 +149,8 @@ El servidor declara además `instructions` MCP: un guion del piloto que el
 cliente entrega al modelo al conectar. Ahí vive la traducción de lo que dice
 una persona no técnica ("¿está todo listo?", "págala otra vez") a la
 herramienta correcta, la regla de reintentar con el mismo `quoteId` sin crear
-otro quote, y los nombres de los siete archivos de evidencia. Por eso la guía
+otro quote, y los nombres de los siete archivos de evidencia, que se guardan
+en `./evidencia` dentro de la carpeta de trabajo junto con la versión del
+agente (campo `agentVersion` de `check_setup`). Por eso la guía
 [Reproducir el piloto](/agentes/reproducir-el-piloto/) habla en español
 corriente y no nombra herramientas.

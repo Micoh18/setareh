@@ -1,0 +1,104 @@
+import { createInterface } from "node:readline";
+import { AGENT_PACKAGE_NAME, agentVersion, npxCommand } from "./agent-package.js";
+import { startAgentMcp } from "./agent-mcp.js";
+import { horizonLedger, runInit, systemClaude, formatReport } from "./agent-setup.js";
+import { checkSetup, loadAgentEnv, redactSecret } from "./agent-wallet.js";
+
+/** The three subcommands of `setareh-agent`: init, check and mcp. Returns the process exit code. */
+
+const USAGE = () => `${AGENT_PACKAGE_NAME} ${agentVersion()} · agente comprador de Setareh (Stellar testnet)
+
+Uso:
+  ${npxCommand("init")} [--key sak_…] [--skip-usdc] [--no-claude]
+      Crea la wallet de prueba y ~/.setareh/agent.env, guarda la clave de agente,
+      consigue XLM y USDC de prueba y registra el agente en Claude Code.
+  ${npxCommand("check")} [--json]
+      Revisa que todo esté listo. No firma ni paga nada.
+  ${npxCommand("mcp")}
+      Servidor MCP por stdio; lo arranca Claude Code, no una persona.
+
+SETAREH_AGENT_ENV_FILE elige otro archivo de configuración.`;
+
+function flag(args: string[], name: string) {
+  return args.includes(name);
+}
+
+function option(args: string[], name: string) {
+  const inline = args.find((arg) => arg.startsWith(`${name}=`));
+  if (inline) return inline.slice(name.length + 1);
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+/** One readline for the whole run: questions and "press Enter to skip" share stdin. */
+function terminal() {
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
+  const lines: Array<(line: string) => void> = [];
+  rl.on("line", (line) => lines.shift()?.(line));
+  return {
+    ask: (question: string) => new Promise<string>((resolve) => { process.stdout.write(question); lines.push(resolve); }),
+    waitForEnter: () => {
+      let listener: ((line: string) => void) | undefined;
+      const pressed = new Promise<void>((resolve) => { listener = () => resolve(); lines.push(listener); });
+      return { pressed, cancel: () => { const index = lines.indexOf(listener!); if (index >= 0) lines.splice(index, 1); } };
+    },
+    close: () => rl.close(),
+  };
+}
+
+async function init(args: string[]) {
+  const env = loadAgentEnv();
+  const interactive = Boolean(process.stdin.isTTY);
+  const io = interactive ? terminal() : undefined;
+  try {
+    const { report } = await runInit({
+      envFile: env.file,
+      customEnvFile: Boolean(process.env.SETAREH_AGENT_ENV_FILE),
+      key: option(args, "--key"),
+      skipUsdc: flag(args, "--skip-usdc"),
+      registerClaude: !flag(args, "--no-claude"),
+      interactive,
+    }, {
+      ledger: horizonLedger(),
+      claude: systemClaude(),
+      out: (line) => process.stdout.write(`${line}\n`),
+      ask: io?.ask ?? (async () => ""),
+      waitForEnter: io?.waitForEnter ?? (() => ({ pressed: new Promise<void>(() => undefined), cancel: () => undefined })),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    // Same exit code as `check`: the last lines already say what is missing and what to run next.
+    return report.ok ? 0 : 1;
+  } finally {
+    io?.close();
+  }
+}
+
+async function check(args: string[]) {
+  const env = loadAgentEnv();
+  const report = await checkSetup(env);
+  if (flag(args, "--json")) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  else {
+    process.stdout.write(`Setareh · agente comprador ${agentVersion()} · ${env.file}\n\n`);
+    for (const line of formatReport(report, [env.secret, env.agentKey])) process.stdout.write(`${line}\n`);
+  }
+  return report.ok ? 0 : 1;
+}
+
+export async function main(args: string[]): Promise<number> {
+  const [command, ...rest] = args;
+  try {
+    switch (command) {
+      case "init": return await init(rest);
+      case "check": return await check(rest);
+      case "mcp": await startAgentMcp(); return 0;
+      case "--version": case "-v": process.stdout.write(`${agentVersion()}\n`); return 0;
+      case undefined: case "help": case "--help": case "-h": process.stdout.write(`${USAGE()}\n`); return 0;
+      default: process.stderr.write(`Comando desconocido: ${command}\n\n${USAGE()}\n`); return 2;
+    }
+  } catch (error) {
+    const env = loadAgentEnv();
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Error: ${redactSecret(redactSecret(message, env.secret), env.agentKey)}\n`);
+    return 1;
+  }
+}

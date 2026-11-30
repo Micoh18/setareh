@@ -1,0 +1,11 @@
+{
+  "extends": "../../backend/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "../../backend/src",
+    "outDir": "dist",
+    "typeRoots": ["../../backend/node_modules/@types"]
+  },
+  "files": ["../../backend/src/agent-cli.ts"],
+  "include": []
+}

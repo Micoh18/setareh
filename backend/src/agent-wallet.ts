@@ -1,12 +1,14 @@
 import dotenv from "dotenv";
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Asset, Horizon, Keypair } from "@stellar/stellar-sdk";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { ExactStellarScheme } from "@x402/stellar/exact/client";
 import { DEFAULT_PUBNET_HORIZON_URL, createEd25519Signer } from "@x402/stellar";
 import { PUBNET, TESTNET, isStellarNetwork, passphraseFor, usdcAddressFor, valueNotice, type StellarNetwork } from "./networks.js";
+import { agentVersion, MIN_NODE_MAJOR, npxCommand, runningFromPackage } from "./agent-package.js";
 
 /**
  * Buyer-side wallet helpers shared by the reference CLI (`demo:pay`, `demo:check`) and the
@@ -15,7 +17,9 @@ import { PUBNET, TESTNET, isStellarNetwork, passphraseFor, usdcAddressFor, value
  */
 
 export const HORIZON_TESTNET_URL = "https://horizon-testnet.stellar.org";
-export const MIN_NODE_MAJOR = 22;
+export { MIN_NODE_MAJOR };
+/** The public service the published agent talks to unless agent.env says otherwise. */
+export const DEFAULT_API_URL = "https://api.setareh.site";
 export const RECOMMENDED_NODE_MAJOR = 24;
 export const MIN_XLM_FOR_FEES = 1;
 
@@ -38,17 +42,22 @@ export function agentHorizonUrl(env: Pick<AgentEnv, "network" | "horizonUrl">) {
 /** Shape of a Setareh agent key. It identifies this agent to the API; it is not the wallet secret. */
 export const AGENT_KEY_PATTERN = /^sak_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
 
-/** `agent.env` lives next to the backend package unless SETAREH_AGENT_ENV_FILE points elsewhere. */
+/**
+ * Where `agent.env` lives: SETAREH_AGENT_ENV_FILE if set; `~/.setareh/agent.env` for the npm
+ * package (its own folder sits in the npx cache and is replaced on every version); next to the
+ * backend package for a clone of the repository, as before.
+ */
 export function agentEnvPath() {
   const override = process.env.SETAREH_AGENT_ENV_FILE;
-  return override ? resolve(process.cwd(), override) : resolve(dirname(fileURLToPath(import.meta.url)), "../agent.env");
+  if (override) return resolve(process.cwd(), override);
+  return runningFromPackage() ? join(homedir(), ".setareh", "agent.env") : resolve(dirname(fileURLToPath(import.meta.url)), "../agent.env");
 }
 
 export function loadAgentEnv(): AgentEnv {
   const file = agentEnvPath();
   dotenv.config({ path: file, quiet: true });
   return {
-    file, apiUrl: process.env.SETAREH_API_URL?.trim() || undefined, maxUsdc: process.env.AGENT_MAX_USDC?.trim() || undefined, secret: process.env.AGENT_STELLAR_PRIVATE_KEY?.trim() || undefined, agentKey: process.env.SETAREH_AGENT_KEY?.trim() || undefined,
+    file, apiUrl: process.env.SETAREH_API_URL?.trim() || DEFAULT_API_URL, maxUsdc: process.env.AGENT_MAX_USDC?.trim() || undefined, secret: process.env.AGENT_STELLAR_PRIVATE_KEY?.trim() || undefined, agentKey: process.env.SETAREH_AGENT_KEY?.trim() || undefined,
     network: process.env.AGENT_NETWORK?.trim() || undefined, rpcUrl: process.env.AGENT_STELLAR_RPC_URL?.trim() || undefined, horizonUrl: process.env.AGENT_HORIZON_URL?.trim() || undefined,
   };
 }
@@ -64,9 +73,9 @@ export function agentAuthorization(env: Pick<AgentEnv, "agentKey">): Record<stri
 }
 
 export type SetupCheck = { name: string; ok: boolean; detail: string };
-export type SetupReport = { ok: boolean; publicKey?: string; checks: SetupCheck[]; next: string };
+export type SetupReport = { ok: boolean; agentVersion: string; publicKey?: string; checks: SetupCheck[]; next: string };
 
-function usdcBalance(balances: Horizon.HorizonApi.BalanceLine[], network: StellarNetwork) {
+export function usdcBalance(balances: Horizon.HorizonApi.BalanceLine[], network: StellarNetwork = TESTNET) {
   for (const line of balances) {
     if (line.asset_type !== "credit_alphanum4" && line.asset_type !== "credit_alphanum12") continue;
     if (new Asset(line.asset_code, line.asset_issuer).contractId(passphraseFor(network)) === usdcAddressFor(network)) return Number(line.balance);
@@ -136,16 +145,16 @@ export async function checkSetup(env: AgentEnv, options: { fetchImpl?: typeof fe
       const where = network === PUBNET ? "de la red principal" : "de testnet";
       add("xlm", xlm >= MIN_XLM_FOR_FEES, `${xlm} XLM ${where} (mínimo ${MIN_XLM_FOR_FEES} para comisiones)`);
       const usdc = usdcBalance(account.balances, network);
-      if (usdc === undefined) add("usdc", false, network === PUBNET ? "La cuenta no tiene trustline al USDC de la red principal (USDC real)" : "La cuenta no tiene trustline al USDC de testnet; pide USDC en el faucet de Circle");
+      if (usdc === undefined) add("usdc", false, network === PUBNET ? "La cuenta no tiene trustline al USDC de la red principal (USDC real)" : `La cuenta no tiene trustline al USDC de testnet; corre ${npxCommand("init")} o pide USDC en el faucet de Circle`);
       else add("usdc", usdc > 0, `${usdc} ${valueNotice(network)}${maxOk && usdc < maxUsdc ? ` (menos que el tope local de ${maxUsdc})` : ""}`);
     } catch (error) {
       const notFound = (error as { response?: { status?: number } }).response?.status === 404;
-      add("account", false, notFound ? (network === PUBNET ? "La cuenta no existe en la red principal" : "La cuenta no existe en testnet todavía; fondéala con Friendbot") : `Horizon ${network === PUBNET ? "de la red principal" : "testnet"} no respondió: ${(error as Error).message}`);
+      add("account", false, notFound ? (network === PUBNET ? "La cuenta no existe en la red principal" : `La cuenta no existe en testnet todavía; corre ${npxCommand("init")} o fondéala con Friendbot`) : `Horizon ${network === PUBNET ? "de la red principal" : "testnet"} no respondió: ${(error as Error).message}`);
     }
   }
 
   const ok = checks.every((check) => check.ok);
-  return { ok, publicKey: keypair?.publicKey(), checks, next: ok ? "Todo listo: puedes crear un quote y pagarlo" : "Corrige los puntos con ok=false antes de crear el quote" };
+  return { ok, agentVersion: agentVersion(), publicKey: keypair?.publicKey(), checks, next: ok ? "Todo listo: puedes crear un quote y pagarlo" : "Corrige los puntos con ok=false antes de crear el quote" };
 }
 
 export type PayOutcome =

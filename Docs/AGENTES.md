@@ -14,6 +14,22 @@ La búsqueda integrada del portal sirve para exploración por personas. Para
 respuestas operativas, prioriza el runbook y valida siempre contra el estado
 real del backend, Shopify y el facilitador.
 
+## Agente comprador
+
+Un agente que quiere comprar en una tienda conectada a Setareh no necesita el
+repositorio. El paquete npm `setareh-agent`, con versión fija, trae el
+servidor MCP del lado comprador y su instalador:
+
+```sh
+npx -y setareh-agent@0.3.0 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
+npx -y setareh-agent@0.3.0 check   # revisa la configuración sin firmar nada
+npx -y setareh-agent@0.3.0 mcp     # servidor MCP por stdio (lo arranca el cliente)
+```
+
+La clave secreta de la wallet se genera en la máquina, queda en
+`~/.setareh/agent.env` y nunca sale del proceso local. Detalle en la
+[referencia MCP](/referencia/mcp/#servidor-mcp-del-lado-comprador).
+
 ## Reglas de operación
 
 - Solicita confirmación explícita antes de iniciar un pago.
