@@ -68,7 +68,9 @@ Crea un draft order, fija los importes y devuelve el `quoteId`.
 
 Sólo úsala luego de que la persona haya confirmado que quiere cotizar esos
 datos. La respuesta contiene total Shopify, total USDC, destinatario, tasa,
-vencimiento y estado `quoted`.
+vencimiento, estado `quoted` y la red del quote: `payment.network` (la de la
+tienda al cotizar, fija desde ese momento) y `payment.valueNotice`
+(`"USDC de testnet, sin valor"` o `"USDC real"`).
 
 ## `pay_and_place_order`
 
@@ -80,8 +82,11 @@ privada a Setareh.
 ```
 
 Antes de invocarla, muestra el resumen de la compra y obtén una confirmación
-inequívoca. El endpoint resultante devolverá un desafío `402` y sólo completará
-la orden cuando el settlement sea válido. Revisa [Checkout para agentes](/agentes/checkout/).
+inequívoca. La respuesta repite la red del quote y su `valueNotice`. El endpoint
+resultante devolverá un desafío `402` en esa red y sólo completará la orden
+cuando el settlement sea válido. Un quote de una red que su tienda ya no acepta
+(después del [kill-switch](/operaciones/red-y-kill-switch/)) responde
+`quote_network_disabled` sin requisitos de pago. Revisa [Checkout para agentes](/agentes/checkout/).
 
 ## `get_order_status`
 
@@ -116,12 +121,12 @@ cwd = "C:/ruta/a/setareh"
 
 | Herramienta | Qué hace |
 | --- | --- |
-| `check_setup` | Verifica Node, `agent.env`, la API y la wallet (cuenta, XLM, trustline y saldo USDC) sin firmar nada |
+| `check_setup` | Verifica Node, `agent.env`, la API y la wallet (cuenta, XLM, trustline y saldo USDC) en la red configurada, sin firmar nada. Con `AGENT_NETWORK=stellar:pubnet` lo dice ("USDC real") y exige `AGENT_STELLAR_RPC_URL` |
 | `search_catalog`, `check_availability` | Igual que las del comercio, vía `GET /v1/catalog` y `GET /v1/availability/:variantId` |
 | `create_quote` | `POST /v1/quotes` con un `X-Request-Id` propio (`requestId` opcional) que vuelve en la respuesta |
-| `pay_and_place_order` | Paga de verdad: pide el `402`, verifica red, activo y `AGENT_MAX_USDC`, firma y crea la orden. Un quote ya pagado devuelve `rejected_before_payment` con `409` sin firmar, más un campo `meaning` en español que explica el rechazo |
+| `pay_and_place_order` | Paga de verdad: pide el `402`, verifica red, activo y `AGENT_MAX_USDC`, firma y crea la orden. Firma sólo en la red de `agent.env` (testnet salvo `AGENT_NETWORK=stellar:pubnet`): un quote de otra red devuelve `refused_locally` sin firmar, con un `meaning` que explica que pubnet es USDC real. Un quote ya pagado devuelve `rejected_before_payment` con `409` sin firmar, más un campo `meaning` en español que explica el rechazo |
 | `get_order_status` | `GET /v1/orders/:quoteId` |
-| `verify_payment` | Consulta pública del hash en Horizon testnet |
+| `verify_payment` | Consulta pública del hash en el Horizon de la red de la wallet (testnet por defecto) |
 
 El servidor declara además `instructions` MCP: un guion del piloto que el
 cliente entrega al modelo al conectar. Ahí vive la traducción de lo que dice

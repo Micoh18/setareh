@@ -152,8 +152,14 @@ genera únicamente desde `Docs/`.
 Setareh no es todavía un servicio de producción. Identifica a los agentes con
 claves emitidas a mano y separa las tiendas por clave, pero no incluye cuentas
 de usuario, autoservicio de claves, rate limiting más allá de la creación de quotes y de los intentos sin clave, gestión de secretos, webhooks de
-Shopify distintos de la desinstalación, monitoreo centralizado, reembolsos automáticos, soporte mainnet ni
+Shopify distintos de la desinstalación, monitoreo centralizado, reembolsos automáticos ni
 políticas avanzadas por colección o zona.
+
+El soporte de `stellar:pubnet` (mainnet) existe en el código, apagado: exige
+abrir un cerrojo de despliegue, activar cada tienda con un comando confirmado, y
+aplica topes duros de 5 USDC por orden y 20 USDC por día. Ninguna tienda está
+activa en pubnet y no se ha hecho ningún pago en mainnet. Ver
+[Red por tienda y kill-switch](/operaciones/red-y-kill-switch/).
 
 No publiques el HTTP local directamente. Una exposición productiva requiere,
 como mínimo, HTTPS, control de acceso, WAF/rate limiting, almacenamiento de
