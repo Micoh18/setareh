@@ -73,13 +73,14 @@ export default defineConfig({
           items: [
             { slug: 'operaciones/estados-y-recuperacion' },
             { slug: 'operaciones/despliegue' },
+            { slug: 'operaciones/red-y-kill-switch' },
             { slug: 'operaciones/metricas' },
             { slug: 'operaciones/logs-y-retencion' },
           ],
         },
         {
           label: 'Verificar',
-          items: [{ slug: 'seguridad' }, { slug: 'evidencia' }],
+          items: [{ slug: 'seguridad' }, { slug: 'seguridad/revision-d4' }, { slug: 'evidencia' }],
         },
       ],
     }),

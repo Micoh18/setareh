@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { StrKey } from "@stellar/stellar-sdk";
-import { DEFAULT_TESTNET_HORIZON_URL, DEFAULT_TESTNET_RPC_URL } from "@x402/stellar";
+import { DEFAULT_PUBNET_HORIZON_URL, DEFAULT_TESTNET_HORIZON_URL, DEFAULT_TESTNET_RPC_URL } from "@x402/stellar";
+import { PUBNET_LOCK_OPEN } from "./networks.js";
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -33,6 +34,10 @@ export type SetarehConfig = {
   databasePath: string;
   merchantName: string;
   shopifyCredentialsRef?: string;
+  /**
+   * The network a store starts on and the one this instance's own defaults describe. It is not the network
+   * of every payment: each store carries its own and each quote keeps the one it was priced on (networks.ts).
+   */
   stellarNetwork: "stellar:testnet";
   stellarAsset: string;
   stellarMerchantAddress: string;
@@ -54,9 +59,13 @@ export type SetarehConfig = {
   port?: number;
   httpHost?: string;
   quoteRateLimits?: { perClientPerHour: number; globalPerHour: number };
-  /** Independent readers of the network used to verify every settlement before an order is created. */
+  /** Independent readers of testnet used to verify every settlement before an order is created. */
   stellarRpcUrl?: string;
   stellarHorizonUrl?: string;
+  /** Deployment lock for stellar:pubnet: true only with SETAREH_PUBNET=allowed. Closing it stops pubnet for every store. */
+  pubnetAllowed?: boolean;
+  /** stellar:pubnet endpoints. Read even with the lock closed, so payments already in flight can still be verified. */
+  pubnet?: { rpcUrl?: string; horizonUrl?: string; facilitatorUrl?: string; facilitatorApiKey?: string };
   /** In-request verification: how many times to re-read the network before answering 202 and leaving it to the worker. */
   verification?: { attempts: number; delayMs: number };
   /** Background settlement worker: reconciles payment_unknown, verifies payment_settled, resumes interrupted orders, purges. */
@@ -72,6 +81,13 @@ function positiveInteger(name: string, fallback: number): number {
   return value;
 }
 
+function optionalUrl(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  if (!value) return undefined;
+  try { new URL(value); } catch { throw new Error(`${name} must be an absolute URL.`); }
+  return value;
+}
+
 function agentAuthMode(): "required" | "off" {
   const value = (process.env.SETAREH_AGENT_AUTH ?? "required").trim().toLowerCase();
   if (value !== "required" && value !== "off") throw new Error("SETAREH_AGENT_AUTH must be required or off.");
@@ -81,7 +97,8 @@ function agentAuthMode(): "required" | "off" {
 export function loadConfig(): SetarehConfig {
   const network = process.env.STELLAR_NETWORK ?? "stellar:testnet";
   if (network !== "stellar:testnet") {
-    throw new Error("Only stellar:testnet is supported by the hackathon payment flow.");
+    // Pubnet is never a process-wide switch: it is set per store with `npm run merchant -- network`.
+    throw new Error("STELLAR_NETWORK must be stellar:testnet. stellar:pubnet is enabled per store with SETAREH_PUBNET=allowed and `npm run merchant -- network <merchantId> pubnet`.");
   }
 
   const stellarAsset = process.env.STELLAR_PAYMENT_ASSET ?? "USDC";
@@ -122,6 +139,13 @@ export function loadConfig(): SetarehConfig {
     quoteRateLimits: { perClientPerHour: positiveInteger("SETAREH_QUOTES_PER_CLIENT_PER_HOUR", 10), globalPerHour: positiveInteger("SETAREH_QUOTES_PER_HOUR", 60) },
     stellarRpcUrl: process.env.STELLAR_RPC_URL?.trim() || DEFAULT_TESTNET_RPC_URL,
     stellarHorizonUrl: process.env.STELLAR_HORIZON_URL?.trim() || DEFAULT_TESTNET_HORIZON_URL,
+    pubnetAllowed: process.env.SETAREH_PUBNET?.trim() === PUBNET_LOCK_OPEN,
+    pubnet: {
+      rpcUrl: optionalUrl("STELLAR_PUBNET_RPC_URL"),
+      horizonUrl: optionalUrl("STELLAR_PUBNET_HORIZON_URL") ?? DEFAULT_PUBNET_HORIZON_URL,
+      facilitatorUrl: optionalUrl("X402_PUBNET_FACILITATOR_URL"),
+      facilitatorApiKey: process.env.X402_PUBNET_FACILITATOR_API_KEY?.trim() || undefined,
+    },
     verification: { attempts: positiveInteger("SETAREH_VERIFY_ATTEMPTS", 4), delayMs: positiveInteger("SETAREH_VERIFY_DELAY_MS", 2_000) },
     settlementWorker: {
       enabled: (process.env.SETAREH_SETTLEMENT_WORKER ?? "on") !== "off",

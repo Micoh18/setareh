@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
 import type { SetarehConfig } from "./config.js";
 import { SetarehDatabase, merchantIdFromShop, type MerchantRecord, type QuoteRecord } from "./db.js";
 import { rpc } from "@stellar/stellar-sdk";
-import { DEFAULT_TESTNET_HORIZON_URL, DEFAULT_TESTNET_RPC_URL } from "@x402/stellar";
 import { log } from "./log.js";
+import { TESTNET, effectiveCaps, endpointsFor, isStellarNetwork, networkOpen, usdcAddressFor, valueNotice, type StellarNetwork } from "./networks.js";
 import { verificationEvidence, verifySettlement, type ChainReaders, type VerificationResult } from "./settlement-verification.js";
 import { createHorizonClient } from "./stellar-horizon.js";
 import { describeSignedTransfer, usdcUnits, type ExpectedSettlement } from "./stellar-settlement.js";
@@ -27,10 +26,19 @@ export function utcDayStart(at: Date) {
 
 export const DEFAULT_VERIFICATION_POLICY = { attempts: 4, delayMs: 2_000 };
 
+/** A stored network name as a known network; an unknown one is a corrupted row, never a guess. */
+export function asNetwork(value: string): StellarNetwork {
+  if (!isStellarNetwork(value)) throw new Error(`Unknown Stellar network ${value}.`);
+  return value;
+}
+
+/** Network readers per network; tests inject one set (taken as testnet's) or one per network. */
+export type ChainReadersByNetwork = Partial<Record<StellarNetwork, ChainReaders>>;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class CommerceService {
-  private chainReaders?: ChainReaders;
+  private readonly chainReaders = new Map<StellarNetwork, ChainReaders>();
   private readonly directory: ShopifyDirectory;
   /** Id of the store defined by this instance's environment, when there is one. */
   readonly environmentMerchantId?: string;
@@ -40,7 +48,7 @@ export class CommerceService {
    * store is registered here with the configured payout address and caps), or a directory that resolves
    * the client of any registered store.
    */
-  constructor(readonly config: SetarehConfig, readonly db: SetarehDatabase, shopify: ShopifyClient | (ShopifyDirectory & { environmentStore?: ShopifyClient }), chain?: ChainReaders) {
+  constructor(readonly config: SetarehConfig, readonly db: SetarehDatabase, shopify: ShopifyClient | (ShopifyDirectory & { environmentStore?: ShopifyClient }), chain?: ChainReaders | ChainReadersByNetwork) {
     const environmentStore = "clientFor" in shopify ? shopify.environmentStore : shopify;
     if (environmentStore) {
       const id = merchantIdFromShop(environmentStore.domain);
@@ -48,7 +56,13 @@ export class CommerceService {
       this.environmentMerchantId = id;
     }
     this.directory = "clientFor" in shopify ? shopify : { clientFor: (merchant) => { if (merchant.id !== this.environmentMerchantId) throw new Error(`No Shopify client is configured for merchant ${merchant.id}.`); return shopify; } };
-    this.chainReaders = chain;
+    if (chain && "rpc" in chain) this.chainReaders.set(TESTNET, chain as ChainReaders);
+    else for (const [network, readers] of Object.entries(chain ?? {})) if (readers) this.chainReaders.set(asNetwork(network), readers as ChainReaders);
+    // A store left on pubnet while the deployment lock is closed does not sell; say so loudly at start-up.
+    for (const merchant of db.listMerchants()) {
+      const gate = networkOpen(config, merchant.network);
+      if (merchant.status === "active" && !gate.open) log("error", "merchant.network_locked", { merchantId: merchant.id, network: merchant.network, reason: gate.reason, action: "startup" });
+    }
   }
 
   /** Any registered store, whatever its status; used once money has moved and the order must still be finished. */
@@ -58,13 +72,34 @@ export class CommerceService {
     return merchant;
   }
 
-  /** A store that may take new quotes and payments: active, on this service's network, with a payout address and both caps. */
+  /**
+   * A store that may take new quotes and payments: active, with a payout address and both caps, on a network
+   * that is open right now (testnet; pubnet only with the deployment lock open and its endpoints configured).
+   */
   sellingMerchant(merchantId: string): MerchantRecord {
     const merchant = this.merchant(merchantId);
-    if (merchant.status !== "active" || !merchant.stellarRecipient || merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null || merchant.network !== this.config.stellarNetwork) {
+    if (merchant.status !== "active" || !merchant.stellarRecipient || merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null) {
       throw new CommerceError("merchant_not_enabled", "Merchant is not enabled.", 409);
     }
+    const gate = networkOpen(this.config, merchant.network);
+    if (!gate.open) {
+      log("error", "merchant.network_locked", { merchantId: merchant.id, network: merchant.network, reason: gate.reason });
+      throw new CommerceError("network_not_available", "This store's payment network is not available on this service right now. Nothing was charged.", 409, { network: merchant.network });
+    }
     return merchant;
+  }
+
+  /**
+   * The kill-switch, seen from a quote: an unpaid quote can be paid only on the network its store uses now,
+   * and only while that network is open. Otherwise it is refused before any payment requirement is issued.
+   */
+  private assertQuoteNetworkOpen(quote: QuoteRecord) {
+    const merchant = this.merchant(quote.merchantId);
+    const gate = networkOpen(this.config, quote.network);
+    if (merchant.network !== quote.network || !gate.open) {
+      log("warn", "quote.network_disabled", { quoteId: quote.id, merchantId: merchant.id, network: quote.network, reason: gate.open ? "store_moved" : gate.reason });
+      throw new CommerceError("quote_network_disabled", `This quote was priced on ${quote.network}, which this store no longer accepts. Nothing was charged; create a new quote.`, 409, { network: quote.network, storeNetwork: merchant.network });
+    }
   }
 
   /** The store a caller means when it names none: the environment store, else the only active one. */
@@ -89,25 +124,44 @@ export class CommerceService {
    * flight plus the unpaid quotes that can still be paid, so it can refuse before a quote exists.
    */
   assertWithinLimits(merchant: MerchantRecord, usdc: number, now = new Date()) {
-    const maxOrder = merchant.maxOrderUsdc ?? 0;
-    if (usdc > maxOrder) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrder} USDC per order.`, 402, { limitUsdc: maxOrder, requestedUsdc: usdc });
-    const maxDay = merchant.maxDayUsdc ?? 0;
-    const committed = this.db.committedUsdc(merchant.id, utcDayStart(now), now.toISOString());
-    if (committed + usdc > maxDay + 1e-9) throw new CommerceError("daily_limit_exceeded", `This order exceeds the store's limit of ${maxDay} USDC per day (UTC).`, 402, { limitUsdc: maxDay, committedUsdc: Number(committed.toFixed(7)), requestedUsdc: usdc, resetsAt: new Date(new Date(utcDayStart(now)).getTime() + 24 * 60 * 60_000).toISOString() });
+    // On pubnet the lower of the store's cap and the hard cap applies (networks.ts, PUBNET_HARD_CAPS), and
+    // the daily amount counts only that network: testnet USDC has no value and never fills a pubnet day.
+    const caps = effectiveCaps(merchant);
+    const scope = { network: merchant.network, ...(caps.hardCapped ? { hardCapped: true } : {}) };
+    const maxOrder = caps.maxOrderUsdc;
+    if (usdc > maxOrder) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrder} USDC per order.`, 402, { limitUsdc: maxOrder, requestedUsdc: usdc, ...scope });
+    const maxDay = caps.maxDayUsdc;
+    const committed = this.db.committedUsdc(merchant.id, utcDayStart(now), now.toISOString(), merchant.network);
+    if (committed + usdc > maxDay + 1e-9) throw new CommerceError("daily_limit_exceeded", `This order exceeds the store's limit of ${maxDay} USDC per day (UTC).`, 402, { limitUsdc: maxDay, committedUsdc: Number(committed.toFixed(7)), requestedUsdc: usdc, resetsAt: new Date(new Date(utcDayStart(now)).getTime() + 24 * 60 * 60_000).toISOString(), ...scope });
   }
 
-  /** Stellar RPC and Horizon, built from the configuration unless the caller injected readers (tests). */
+  /** Testnet's Stellar RPC and Horizon (start-up protocol check). */
   get chain(): ChainReaders {
-    if (!this.chainReaders) {
-      // @x402/stellar bundles an older stellar-sdk; build the client from ours so XDR types match.
-      this.chainReaders = { rpc: new rpc.Server(this.config.stellarRpcUrl ?? DEFAULT_TESTNET_RPC_URL), horizon: createHorizonClient(this.config.stellarHorizonUrl ?? DEFAULT_TESTNET_HORIZON_URL) };
-    }
-    return this.chainReaders;
+    return this.chainFor(TESTNET);
   }
 
-  /** What the network must show for a quote to count as paid. */
-  expectedSettlement(quote: Pick<QuoteRecord, "totalUsdc" | "merchantId">): ExpectedSettlement {
-    return { asset: USDC_TESTNET_ADDRESS, payTo: this.recipientFor(quote), amount: usdcUnits(quote.totalUsdc) };
+  /**
+   * Stellar RPC and Horizon of one network, built from the configuration unless the caller injected readers
+   * (tests). Pubnet readers exist whenever their URLs are set, even with the lock closed: a pubnet payment
+   * already in flight is always verified against pubnet, never against another network.
+   */
+  chainFor(network: string): ChainReaders {
+    const known = asNetwork(network);
+    let readers = this.chainReaders.get(known);
+    if (!readers) {
+      const endpoints = endpointsFor(this.config, known);
+      if (!endpoints.rpcUrl) throw new Error(`No Stellar RPC is configured for ${known} (STELLAR_PUBNET_RPC_URL); its payments cannot be verified.`);
+      // @x402/stellar bundles an older stellar-sdk; build the client from ours so XDR types match.
+      readers = { rpc: new rpc.Server(endpoints.rpcUrl), horizon: createHorizonClient(endpoints.horizonUrl) };
+      this.chainReaders.set(known, readers);
+    }
+    return readers;
+  }
+
+  /** What the network must show for a quote to count as paid: the USDC of the quote's own network. */
+  expectedSettlement(quote: Pick<QuoteRecord, "totalUsdc" | "merchantId" | "network">): ExpectedSettlement {
+    const network = asNetwork(quote.network);
+    return { asset: usdcAddressFor(network), payTo: this.recipientFor(quote), amount: usdcUnits(quote.totalUsdc), network };
   }
 
   /**
@@ -125,7 +179,7 @@ export class CommerceService {
     if (!hash) {
       result = { verdict: "disagree", transactionHash: hash, reason: "no_transaction_hash", rpc: { found: false, reason: "not_found" }, horizon: { found: false, reason: "not_found" } };
     } else {
-      result = await verifySettlement(this.chain, hash, this.expectedSettlement(quote));
+      result = await verifySettlement(this.chainFor(quote.network), hash, this.expectedSettlement(quote));
     }
     this.db.recordPaymentVerification(quoteId, verificationEvidence(result, now), result.verdict === "verified" ? now.toISOString() : null);
     if (result.verdict === "disagree") {
@@ -151,14 +205,20 @@ export class CommerceService {
   /** The facilitator reported a settlement on a network this service does not accept; nothing is completed. */
   rejectSettlementNetwork(quoteId: string, network: string, paymentPayload: unknown) {
     if (!this.db.transitionQuote(quoteId, "payment_submitted", "manual_review")) return undefined;
-    const transfer = describeSignedTransfer(paymentPayload);
+    const transfer = this.signedTransfer(quoteId, paymentPayload);
     return this.db.recordPaymentAttempt({ quoteId, outcome: "unknown", errorReason: `network_mismatch:${network}`.slice(0, 200), facilitatorTransaction: null, payer: transfer?.from ?? null, amount: transfer ? transfer.amount.toString() : null, payTo: transfer?.to ?? null, signatureExpirationLedger: transfer?.signatureExpirationLedger ?? null });
+  }
+
+  /** The transfer a payload authorizes, read on its quote's network. */
+  private signedTransfer(quoteId: string, paymentPayload: unknown) {
+    const network = this.db.getQuote(quoteId)?.network;
+    return describeSignedTransfer(paymentPayload, isStellarNetwork(network) ? network : TESTNET);
   }
 
   async searchCatalog(merchantId: string, query: string, limit: number) {
     const merchant = this.sellingMerchant(merchantId);
     const variants = await this.directory.clientFor(merchant).searchVariants(query, limit);
-    return { merchantId: merchant.id, store: merchant.shopDomain, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price }, availability: availability(variant, 1) })) };
+    return { merchantId: merchant.id, store: merchant.shopDomain, storeName: merchant.name, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price }, availability: availability(variant, 1) })) };
   }
 
   async checkAvailability(merchantId: string, variantId: string, quantity: number) {
@@ -193,8 +253,10 @@ export class CommerceService {
     const expiresAt = new Date(Date.now() + this.config.quoteTtlMinutes * 60_000).toISOString();
     // Checked again on Shopify's own total (taxes, discounts) and, with no await in between, recorded:
     // two quotes created at once cannot both fit under the same remaining daily amount.
-    this.assertWithinLimits(this.sellingMerchant(merchant.id), totalUsdc);
-    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
+    // The quote keeps the network its store has at this instant; a later change of network never moves it.
+    const current = this.sellingMerchant(merchant.id);
+    this.assertWithinLimits(current, totalUsdc);
+    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
     return this.presentQuote(quote, draft.name);
   }
 
@@ -205,18 +267,24 @@ export class CommerceService {
       quote.status = "payment_required";
     }
     if (quote.status !== "payment_required") throw new Error("Quote has already been submitted for payment and cannot be charged again.");
+    this.assertQuoteNetworkOpen(quote);
     const merchant = this.sellingMerchant(quote.merchantId);
-    if (Number(quote.totalUsdc) > (merchant.maxOrderUsdc ?? 0)) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${merchant.maxOrderUsdc} USDC per order.`, 402, { limitUsdc: merchant.maxOrderUsdc, requestedUsdc: Number(quote.totalUsdc) });
+    const { maxOrderUsdc } = effectiveCaps(merchant);
+    if (Number(quote.totalUsdc) > maxOrderUsdc) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrderUsdc} USDC per order.`, 402, { limitUsdc: maxOrderUsdc, requestedUsdc: Number(quote.totalUsdc), network: quote.network });
     return quote;
   }
 
   /**
    * Claims the quote for one settlement and keeps what the signed authorization says (payer, expiry),
    * so that if the process dies mid-settlement the payment can still be reconciled against the network.
+   * The network is checked again here, right before the facilitator is called: a kill-switch pulled after
+   * the request passed the route guard still stops it before any money moves.
    */
   markPaymentSubmitted(quoteId: string, paymentPayload?: unknown) {
+    const quote = this.db.getQuote(quoteId);
+    if (quote) this.assertQuoteNetworkOpen(quote);
     if (!this.db.claimPaymentSubmission(quoteId)) throw new Error("Quote is not ready for payment settlement.");
-    const transfer = describeSignedTransfer(paymentPayload);
+    const transfer = this.signedTransfer(quoteId, paymentPayload);
     this.db.recordPaymentAttempt({ quoteId, outcome: "submitted", errorReason: "", facilitatorTransaction: null, payer: transfer?.from ?? null, amount: transfer ? transfer.amount.toString() : null, payTo: transfer?.to ?? null, signatureExpirationLedger: transfer?.signatureExpirationLedger ?? null });
   }
 
@@ -250,7 +318,7 @@ export class CommerceService {
    */
   recordSettlementFailure(quoteId: string, failure: { definite: boolean; reason: string; transaction?: string }, paymentPayload: unknown) {
     if (!this.db.transitionQuote(quoteId, "payment_submitted", failure.definite ? "payment_failed" : "payment_unknown")) return undefined;
-    const transfer = describeSignedTransfer(paymentPayload);
+    const transfer = this.signedTransfer(quoteId, paymentPayload);
     return this.db.recordPaymentAttempt({
       quoteId, outcome: failure.definite ? "failed" : "unknown", errorReason: failure.reason.slice(0, 200), facilitatorTransaction: failure.transaction ?? null,
       payer: transfer?.from ?? null, amount: transfer ? transfer.amount.toString() : null, payTo: transfer?.to ?? null,
@@ -265,7 +333,7 @@ export class CommerceService {
     if (quote.status !== "payment_unknown") throw new Error(`Quote is ${quote.status}, not payment_unknown.`);
     const owner = this.db.getQuoteIdByTransaction(transactionHash);
     if (owner && owner !== quoteId) throw new Error(`Transaction already settles quote ${owner}.`);
-    this.db.recordPaymentSettled({ quoteId, network: this.config.stellarNetwork, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: "reconciled", transactionHash, receipt: { source, transactionHash } });
+    this.db.recordPaymentSettled({ quoteId, network: quote.network, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: "reconciled", transactionHash, receipt: { source, transactionHash } });
   }
 
   /** Closes a payment_unknown quote after reconcile:payment proved nothing was, or can still be, settled. */
@@ -279,7 +347,7 @@ export class CommerceService {
     if (!quote) throw new Error("Quote not found.");
     this.assertSettlementMatchesQuote(quote, payment.payload);
     if (quote.status !== "payment_submitted") throw new Error("Quote is not in a submitted payment state.");
-    this.db.recordPaymentSettled({ quoteId, network: this.config.stellarNetwork, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: createHash("sha256").update(JSON.stringify(payment.payload)).digest("hex"), transactionHash: payment.transactionHash, receipt: payment.receipt });
+    this.db.recordPaymentSettled({ quoteId, network: quote.network, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: createHash("sha256").update(JSON.stringify(payment.payload)).digest("hex"), transactionHash: payment.transactionHash, receipt: payment.receipt });
   }
 
   /** A settlement succeeded on-chain but could not be recorded; keep the quote out of every automatic path. */
@@ -386,6 +454,7 @@ export class CommerceService {
         asset: payment.asset,
         amount: payment.amount,
         transactionHash: payment.stellar_transaction_hash,
+        valueNotice: isStellarNetwork(payment.network) ? valueNotice(payment.network) : undefined,
         settledAt: payment.settled_at,
         receipt: { status: payment.status, transactionHash: payment.stellar_transaction_hash, settledAt: payment.settled_at },
         verification: this.presentVerification(payment),
@@ -401,7 +470,7 @@ export class CommerceService {
     return { verifiedAt: payment.verified_at ?? null, verdict: detail.verdict ?? "unchecked", reason: detail.reason, ledger: detail.ledger, sources: { rpc: detail.rpc ?? null, horizon: detail.horizon ?? null }, checkedAt: detail.checkedAt };
   }
 
-  private presentQuote(quote: QuoteRecord, draftName: string) { return { quoteId: quote.id, merchantId: quote.merchantId, status: quote.status, shopifyDraftOrder: { id: quote.shopifyDraftOrderId, name: draftName, currency: quote.currencyShopify, shipping: { title: this.config.shippingTitle ?? "Despacho Setareh", amount: (this.config.shippingFlatClp ?? 0).toFixed(2) }, total: quote.totalShopify }, payment: { network: this.config.stellarNetwork, asset: quote.currencyPayment, amount: quote.totalUsdc, payTo: this.recipientFor(quote), expiresAt: quote.expiresAt }, exchangeRate: { shopifyPerUsdc: quote.fxRate, source: quote.fxSource }, disclosure: "The USDC amount is fixed only until the quote expires. Ask for explicit confirmation before payment." }; }
+  private presentQuote(quote: QuoteRecord, draftName: string) { return { quoteId: quote.id, merchantId: quote.merchantId, status: quote.status, shopifyDraftOrder: { id: quote.shopifyDraftOrderId, name: draftName, currency: quote.currencyShopify, shipping: { title: this.config.shippingTitle ?? "Despacho Setareh", amount: (this.config.shippingFlatClp ?? 0).toFixed(2) }, total: quote.totalShopify }, payment: { network: quote.network, asset: quote.currencyPayment, amount: quote.totalUsdc, valueNotice: valueNotice(asNetwork(quote.network)), payTo: this.recipientFor(quote), expiresAt: quote.expiresAt }, exchangeRate: { shopifyPerUsdc: quote.fxRate, source: quote.fxSource }, disclosure: "The USDC amount is fixed only until the quote expires. Ask for explicit confirmation before payment." }; }
   private presentOrder(order: { id: string; quoteId: string; shopifyOrderId: string; shopifyOrderName: string; status: string }) { const payment = this.db.getPayment(order.quoteId); return { status: order.status, quoteId: order.quoteId, orderId: order.id, shopifyOrder: { id: order.shopifyOrderId, name: order.shopifyOrderName }, payment: payment ? { network: payment.network, asset: payment.asset, transactionHash: payment.stellar_transaction_hash } : null }; }
 
   private assertSettlementMatchesQuote(quote: QuoteRecord, payload: unknown) {
@@ -409,9 +478,9 @@ export class CommerceService {
     const accepted = (payload as { accepted?: unknown }).accepted;
     if (!accepted || typeof accepted !== "object") throw new Error("Payment payload is missing its accepted requirements.");
     const requirements = accepted as Record<string, unknown>;
-    const expectedAsset = USDC_TESTNET_ADDRESS;
+    const expectedAsset = usdcAddressFor(asNetwork(quote.network));
     const expectedAmount = usdcUnits(quote.totalUsdc);
-    const matches = requirements.network === this.config.stellarNetwork
+    const matches = requirements.network === quote.network
       && requirements.asset === expectedAsset
       && requirements.payTo === this.recipientFor(quote)
       && requirements.amount === expectedAmount.toString();

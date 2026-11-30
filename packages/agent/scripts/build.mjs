@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tsc = join(root, "../../backend/node_modules/typescript/bin/tsc");
-const ALLOWED = ["agent-cli.js", "agent-commands.js", "agent-mcp.js", "agent-package.js", "agent-setup.js", "agent-wallet.js", "log.js", "mcp-tools.js"];
+const ALLOWED = ["agent-cli.js", "agent-commands.js", "agent-mcp.js", "agent-package.js", "agent-setup.js", "agent-wallet.js", "log.js", "mcp-tools.js", "networks.js"];
 
 if (!existsSync(tsc)) {
   console.error("Falta TypeScript del backend: corre `npm ci` en backend/ antes de construir el paquete.");

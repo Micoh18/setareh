@@ -3,10 +3,11 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Asset, Horizon, Keypair, Networks } from "@stellar/stellar-sdk";
+import { Asset, Horizon, Keypair } from "@stellar/stellar-sdk";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { ExactStellarScheme } from "@x402/stellar/exact/client";
-import { createEd25519Signer, USDC_TESTNET_ADDRESS } from "@x402/stellar";
+import { DEFAULT_PUBNET_HORIZON_URL, createEd25519Signer } from "@x402/stellar";
+import { PUBNET, TESTNET, isStellarNetwork, passphraseFor, usdcAddressFor, valueNotice, type StellarNetwork } from "./networks.js";
 import { agentVersion, MIN_NODE_MAJOR, npxCommand, runningFromPackage } from "./agent-package.js";
 
 /**
@@ -22,7 +23,21 @@ export const DEFAULT_API_URL = "https://api.setareh.site";
 export const RECOMMENDED_NODE_MAJOR = 24;
 export const MIN_XLM_FOR_FEES = 1;
 
-export type AgentEnv = { file: string; apiUrl?: string; maxUsdc?: string; secret?: string; agentKey?: string };
+/**
+ * `network` (AGENT_NETWORK) is the only network this wallet signs on: stellar:testnet unless agent.env says
+ * stellar:pubnet explicitly. Pubnet signing also needs `rpcUrl` (AGENT_STELLAR_RPC_URL): SDF runs no public pubnet RPC.
+ */
+export type AgentEnv = { file: string; apiUrl?: string; maxUsdc?: string; secret?: string; agentKey?: string; network?: string; rpcUrl?: string; horizonUrl?: string };
+
+/** The network this wallet may sign on. Anything but an explicit stellar:pubnet means testnet. */
+export function agentNetwork(env: Pick<AgentEnv, "network">): StellarNetwork {
+  return env.network === PUBNET ? PUBNET : TESTNET;
+}
+
+/** Horizon of the wallet's network: AGENT_HORIZON_URL, else the public one. */
+export function agentHorizonUrl(env: Pick<AgentEnv, "network" | "horizonUrl">) {
+  return env.horizonUrl ?? (agentNetwork(env) === PUBNET ? DEFAULT_PUBNET_HORIZON_URL : HORIZON_TESTNET_URL);
+}
 
 /** Shape of a Setareh agent key. It identifies this agent to the API; it is not the wallet secret. */
 export const AGENT_KEY_PATTERN = /^sak_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
@@ -41,7 +56,10 @@ export function agentEnvPath() {
 export function loadAgentEnv(): AgentEnv {
   const file = agentEnvPath();
   dotenv.config({ path: file, quiet: true });
-  return { file, apiUrl: process.env.SETAREH_API_URL?.trim() || DEFAULT_API_URL, maxUsdc: process.env.AGENT_MAX_USDC?.trim() || undefined, secret: process.env.AGENT_STELLAR_PRIVATE_KEY?.trim() || undefined, agentKey: process.env.SETAREH_AGENT_KEY?.trim() || undefined };
+  return {
+    file, apiUrl: process.env.SETAREH_API_URL?.trim() || DEFAULT_API_URL, maxUsdc: process.env.AGENT_MAX_USDC?.trim() || undefined, secret: process.env.AGENT_STELLAR_PRIVATE_KEY?.trim() || undefined, agentKey: process.env.SETAREH_AGENT_KEY?.trim() || undefined,
+    network: process.env.AGENT_NETWORK?.trim() || undefined, rpcUrl: process.env.AGENT_STELLAR_RPC_URL?.trim() || undefined, horizonUrl: process.env.AGENT_HORIZON_URL?.trim() || undefined,
+  };
 }
 
 /** Replaces the secret key with a marker wherever it could have leaked into a message. */
@@ -57,10 +75,10 @@ export function agentAuthorization(env: Pick<AgentEnv, "agentKey">): Record<stri
 export type SetupCheck = { name: string; ok: boolean; detail: string };
 export type SetupReport = { ok: boolean; agentVersion: string; publicKey?: string; checks: SetupCheck[]; next: string };
 
-export function usdcBalance(balances: Horizon.HorizonApi.BalanceLine[]) {
+export function usdcBalance(balances: Horizon.HorizonApi.BalanceLine[], network: StellarNetwork = TESTNET) {
   for (const line of balances) {
     if (line.asset_type !== "credit_alphanum4" && line.asset_type !== "credit_alphanum12") continue;
-    if (new Asset(line.asset_code, line.asset_issuer).contractId(Networks.TESTNET) === USDC_TESTNET_ADDRESS) return Number(line.balance);
+    if (new Asset(line.asset_code, line.asset_issuer).contractId(passphraseFor(network)) === usdcAddressFor(network)) return Number(line.balance);
   }
   return undefined;
 }
@@ -86,6 +104,13 @@ export async function checkSetup(env: AgentEnv, options: { fetchImpl?: typeof fe
     add("AGENT_STELLAR_PRIVATE_KEY", true, `Clave válida; cuenta pública ${keypair.publicKey()}`);
   } catch (error) {
     add("AGENT_STELLAR_PRIVATE_KEY", false, env.secret ? "La clave no es una clave secreta Stellar válida (debe empezar con S y tener 56 caracteres)" : (error as Error).message);
+  }
+
+  const network = agentNetwork(env);
+  if (env.network && !isStellarNetwork(env.network)) add("AGENT_NETWORK", false, `AGENT_NETWORK no es una red conocida (${env.network}); usa stellar:testnet o bórrala`);
+  else if (network === PUBNET) {
+    add("AGENT_NETWORK", true, "stellar:pubnet: esta wallet paga con USDC real");
+    add("AGENT_STELLAR_RPC_URL", Boolean(env.rpcUrl), env.rpcUrl ? `RPC de la red principal: ${env.rpcUrl}` : "Falta AGENT_STELLAR_RPC_URL: la red principal no tiene un RPC público de SDF");
   }
 
   if (env.agentKey && !AGENT_KEY_PATTERN.test(env.agentKey)) add("SETAREH_AGENT_KEY", false, "SETAREH_AGENT_KEY no tiene el formato de una clave de agente (empieza con sak_); cópiala completa desde el mensaje que te enviaron");
@@ -114,15 +139,17 @@ export async function checkSetup(env: AgentEnv, options: { fetchImpl?: typeof fe
 
   if (keypair) {
     try {
-      const account = await new Horizon.Server(options.horizonUrl ?? HORIZON_TESTNET_URL).loadAccount(keypair.publicKey());
+      // Balance and trustline on the network this wallet signs on, never on another one.
+      const account = await new Horizon.Server(options.horizonUrl ?? agentHorizonUrl(env)).loadAccount(keypair.publicKey());
       const xlm = Number(account.balances.find((line) => line.asset_type === "native")?.balance ?? "0");
-      add("xlm", xlm >= MIN_XLM_FOR_FEES, `${xlm} XLM de testnet (mínimo ${MIN_XLM_FOR_FEES} para comisiones)`);
-      const usdc = usdcBalance(account.balances);
-      if (usdc === undefined) add("usdc", false, `La cuenta no tiene trustline al USDC de testnet; corre ${npxCommand("init")} o pide USDC en el faucet de Circle`);
-      else add("usdc", usdc > 0, `${usdc} USDC de testnet${maxOk && usdc < maxUsdc ? ` (menos que el tope local de ${maxUsdc})` : ""}`);
+      const where = network === PUBNET ? "de la red principal" : "de testnet";
+      add("xlm", xlm >= MIN_XLM_FOR_FEES, `${xlm} XLM ${where} (mínimo ${MIN_XLM_FOR_FEES} para comisiones)`);
+      const usdc = usdcBalance(account.balances, network);
+      if (usdc === undefined) add("usdc", false, network === PUBNET ? "La cuenta no tiene trustline al USDC de la red principal (USDC real)" : `La cuenta no tiene trustline al USDC de testnet; corre ${npxCommand("init")} o pide USDC en el faucet de Circle`);
+      else add("usdc", usdc > 0, `${usdc} ${valueNotice(network)}${maxOk && usdc < maxUsdc ? ` (menos que el tope local de ${maxUsdc})` : ""}`);
     } catch (error) {
       const notFound = (error as { response?: { status?: number } }).response?.status === 404;
-      add("account", false, notFound ? `La cuenta no existe en testnet todavía; corre ${npxCommand("init")} o fondéala con Friendbot` : `Horizon testnet no respondió: ${(error as Error).message}`);
+      add("account", false, notFound ? (network === PUBNET ? "La cuenta no existe en la red principal" : `La cuenta no existe en testnet todavía; corre ${npxCommand("init")} o fondéala con Friendbot`) : `Horizon ${network === PUBNET ? "de la red principal" : "testnet"} no respondió: ${(error as Error).message}`);
     }
   }
 
@@ -141,12 +168,14 @@ export type PayOutcome =
  * Plain-language reading of a non-created outcome, so the agent that relays it to a non-technical
  * person explains it the same way regardless of how the person phrased the request.
  */
-export function describePayOutcome(outcome: "refused_locally" | "rejected_before_payment" | "failed_after_payment_attempt" | "pending_verification", httpStatus?: number) {
+export function describePayOutcome(outcome: "refused_locally" | "refused_network" | "rejected_before_payment" | "failed_after_payment_attempt" | "pending_verification", httpStatus?: number) {
   switch (outcome) {
     case "pending_verification":
       return "La wallet firmó y el facilitador dice que el pago se liquidó, pero Setareh todavía no lo ve en Stellar RPC y Horizon a la vez. No se creó la orden ni se cobrará de nuevo: consulta el estado con el mismo quoteId en un minuto; la orden se crea sola cuando la red lo confirma.";
     case "refused_locally":
       return "La wallet local se negó a firmar: no se movió USDC ni se creó ninguna orden.";
+    case "refused_network":
+      return "La wallet local se negó a firmar: este quote se paga en otra red que la que autoriza agent.env. Un quote de la red principal de Stellar (stellar:pubnet) se paga con USDC real, y esta wallet sólo firma ahí si agent.env dice AGENT_NETWORK=stellar:pubnet. No se movió dinero ni se creó ninguna orden.";
     case "rejected_before_payment":
       return httpStatus === 409
         ? "Setareh rechazó este cobro antes de que la wallet firmara nada: no se movió USDC ni se creó otra orden. Si el quote ya estaba pagado, ese rechazo es exactamente lo esperado y la orden original sigue intacta."
@@ -167,7 +196,7 @@ function decodePaymentRequired(response: Response) {
  * and the local spending limit, and only then signs and retries. Any non-402 answer to the first
  * request means nothing was signed; this is how a repeated quote is rejected (409).
  */
-export async function payQuote(input: { apiUrl: string; quoteId: string; secret: string; maxUsdc: number; agentKey?: string; fetchImpl?: typeof fetch }): Promise<PayOutcome> {
+export async function payQuote(input: { apiUrl: string; quoteId: string; secret: string; maxUsdc: number; agentKey?: string; network?: StellarNetwork; rpcUrl?: string; fetchImpl?: typeof fetch }): Promise<PayOutcome> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const endpoint = new URL(`/v1/quotes/${input.quoteId}/pay-and-place`, input.apiUrl).toString();
   // The agent key travels on both requests: the unpaid one that asks for the challenge and the signed retry.
@@ -175,14 +204,18 @@ export async function payQuote(input: { apiUrl: string; quoteId: string; secret:
   const preview = await fetchImpl(endpoint, request);
   if (preview.status !== 402) return { outcome: "rejected_before_payment", httpStatus: preview.status, message: await preview.text(), meaning: describePayOutcome("rejected_before_payment", preview.status) };
   const requirement = decodePaymentRequired(preview).accepts[0];
-  if (!requirement || requirement.network !== "stellar:testnet" || requirement.asset !== USDC_TESTNET_ADDRESS) return { outcome: "refused_locally", message: "Setareh requested an unsupported payment network or asset.", meaning: describePayOutcome("refused_locally") };
+  // The wallet signs only on the network agent.env allows (testnet unless AGENT_NETWORK=stellar:pubnet).
+  const allowed = input.network ?? TESTNET;
+  if (requirement && isStellarNetwork(requirement.network) && requirement.network !== allowed) return { outcome: "refused_locally", message: `Setareh requested a payment on ${requirement.network} (${valueNotice(requirement.network)}); this wallet only signs on ${allowed}.`, meaning: describePayOutcome("refused_network") };
+  if (!requirement || requirement.network !== allowed || requirement.asset !== usdcAddressFor(allowed)) return { outcome: "refused_locally", message: "Setareh requested an unsupported payment network or asset.", meaning: describePayOutcome("refused_locally") };
+  if (allowed === PUBNET && !input.rpcUrl) return { outcome: "refused_locally", message: "AGENT_STELLAR_RPC_URL is required to sign on stellar:pubnet.", meaning: describePayOutcome("refused_locally") };
   if (BigInt(requirement.amount) > BigInt(Math.round(input.maxUsdc * 10_000_000))) return { outcome: "refused_locally", message: `Quote exceeds the local ${input.maxUsdc} USDC spending limit.`, meaning: describePayOutcome("refused_locally") };
 
-  const signer = createEd25519Signer(input.secret, "stellar:testnet");
+  const signer = createEd25519Signer(input.secret, allowed);
   // x402 defaults to a conservative $1 cap. Keep the SDK cap aligned with the explicit local
   // limit checked above rather than disabling its spend controls for the demo wallet.
   const client = x402Client.fromConfig({
-    schemes: [{ network: "stellar:testnet", client: new ExactStellarScheme(signer) }],
+    schemes: [{ network: allowed, client: new ExactStellarScheme(signer, input.rpcUrl ? { url: input.rpcUrl } : undefined) }],
     spendControls: { maxAmountPerPayment: `$${input.maxUsdc}` },
   });
   const response = await wrapFetchWithPayment(fetchImpl, client)(endpoint, request);

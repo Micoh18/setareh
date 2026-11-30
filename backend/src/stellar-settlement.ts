@@ -1,4 +1,5 @@
-import { Address, Networks, TransactionBuilder, nativeToScVal, rpc, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Address, TransactionBuilder, nativeToScVal, rpc, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { TESTNET, passphraseFor, type StellarNetwork } from "./networks.js";
 
 type OperationRecord = Transaction["operations"][number];
 
@@ -30,12 +31,12 @@ function signatureExpirationLedger(op: OperationRecord): number | undefined {
   return undefined;
 }
 
-/** Reads the authorized transfer from an x402 Stellar payment payload; undefined when it is not one. */
-export function describeSignedTransfer(paymentPayload: unknown): SignedTransfer | undefined {
+/** Reads the authorized transfer from an x402 Stellar payment payload on the given network; undefined when it is not one. */
+export function describeSignedTransfer(paymentPayload: unknown, network: StellarNetwork = TESTNET): SignedTransfer | undefined {
   const transaction = (paymentPayload as { payload?: { transaction?: unknown } } | undefined)?.payload?.transaction;
   if (typeof transaction !== "string") return undefined;
   try {
-    const tx = TransactionBuilder.fromXDR(transaction, Networks.TESTNET) as Transaction;
+    const tx = TransactionBuilder.fromXDR(transaction, passphraseFor(network)) as Transaction;
     const op = tx.operations[0];
     const transfer = op ? transferCall(op) : undefined;
     const expiration = op ? signatureExpirationLedger(op) : undefined;
@@ -46,7 +47,8 @@ export function describeSignedTransfer(paymentPayload: unknown): SignedTransfer 
   }
 }
 
-export type ExpectedSettlement = { asset: string; payTo: string; amount: bigint; payer?: string };
+/** `asset` is the USDC contract of `network` (testnet when absent); Horizon needs the network to map code and issuer to it. */
+export type ExpectedSettlement = { asset: string; payTo: string; amount: bigint; payer?: string; network?: StellarNetwork };
 
 export type SettlementLookup =
   | { found: true; transactionHash: string; ledger: number }

@@ -86,8 +86,10 @@ el significado operativo de cada uno.
 ## Límites deliberados del MVP
 
 - Un comercio piloto por configuración.
-- Sólo `USDC` en `stellar:testnet`.
+- Sólo `USDC`. Cada tienda tiene su red y cada quote guarda la suya; todas las
+  tiendas están en `stellar:testnet`. `stellar:pubnet` existe en el código,
+  apagado y con topes duros ([red por tienda y kill-switch](/operaciones/red-y-kill-switch/)).
 - Quotes de duración y máximo USDC configurables.
 - Despacho fijo opcional; no hay cotización dinámica de tarifas Shopify.
-- No hay mainnet, devolución automática, custodia de wallets ni autenticación
+- No hay pagos en mainnet, devolución automática, custodia de wallets ni autenticación
   pública de la API lista para producción.

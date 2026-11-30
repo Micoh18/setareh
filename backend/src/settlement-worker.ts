@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
 import type { CommerceService } from "./commerce.js";
 import type { QuoteStatus, SetarehDatabase } from "./db.js";
 import { errorMessage, log, withCorrelation } from "./log.js";
@@ -88,8 +87,10 @@ async function reconcileUnknown(deps: SettlementWorkerDeps, quote: { quoteId: st
     record({ quoteId: quote.quoteId, from: quote.status, to: "manual_review", action: `escalated:${reason}` });
   };
   if (!full || !attempt || attempt.outcome !== "unknown") return escalate("no_unknown_attempt");
-  const verdict = await reconcileUnknownPayment(commerce.chain.rpc, {
-    quote: full, attempt, asset: USDC_TESTNET_ADDRESS, payTo: commerce.recipientFor(full), now,
+  // The quote's own network: a pubnet payment in flight is reconciled on pubnet even after the store moved back.
+  const expected = commerce.expectedSettlement(full);
+  const verdict = await reconcileUnknownPayment(commerce.chainFor(full.network).rpc, {
+    quote: full, attempt, asset: expected.asset, payTo: expected.payTo, now,
     claimedElsewhere: (hash) => { const owner = db.getQuoteIdByTransaction(hash); return owner !== undefined && owner !== quote.quoteId; },
   });
   if (verdict.verdict === "paid") {

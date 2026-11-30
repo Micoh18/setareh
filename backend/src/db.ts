@@ -9,6 +9,8 @@ export type QuoteRecord = {
   merchantId: string;
   /** The agent key that created the quote; null for quotes older than agent keys or created by the operator. */
   agentKeyId?: string | null;
+  /** The store's network when the quote was priced. Everything after the quote (402, verification, worker) uses this one. */
+  network: string;
   status: QuoteStatus;
   currencyShopify: string;
   totalShopify: string;
@@ -77,6 +79,8 @@ export type MerchantRecord = {
   status: MerchantStatus;
   /** "env": defined by this instance's environment. "owner": set by the store on its setup page; the environment never overwrites it. */
   configuredBy: "env" | "owner";
+  /** The operator renamed the store by command; for an environment store, SETAREH_MERCHANT_NAME no longer applies. */
+  nameSetByOperator: boolean;
   activatedAt: string | null;
 };
 
@@ -84,6 +88,11 @@ export type AgentKeyRecord = { id: string; merchantId: string; label: string; pr
 
 /** Statuses in which a quote's amount counts against the store's daily cap: paid, in flight, or held for a person. */
 const DAILY_CAP_COMMITTED: QuoteStatus[] = ["payment_submitted", "payment_settled", "creating_shopify_order", "created", "payment_unknown", "manual_review", "out_of_stock", "shopify_failed"];
+
+export type SetupTokenLookup = { shop: string; expiresAt: string; state: "live" | "expired" | "used" };
+
+/** How long a spent or expired setup link keeps naming its store before it is forgotten. */
+const SETUP_TOKEN_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
 /** The merchant id of a store: the part of its Shopify domain before ".myshopify.com". */
 export function merchantIdFromShop(shopDomain: string) {
@@ -156,7 +165,7 @@ export class SetarehDatabase {
         FOREIGN KEY (merchant_id) REFERENCES merchant(id)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS merchant_setup_token (
-        token_hash TEXT PRIMARY KEY, shop TEXT NOT NULL, expires_at TEXT NOT NULL
+        token_hash TEXT PRIMARY KEY, shop TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS rate_hit (
         bucket TEXT NOT NULL, at INTEGER NOT NULL
@@ -178,7 +187,19 @@ export class SetarehDatabase {
         ALTER TABLE merchant ADD COLUMN activated_at TEXT;
       `);
     }
+    if (!merchantColumns.some((column) => column.name === "name_set_by_operator")) {
+      // Set by `npm run merchant -- rename`; from then on the environment's SETAREH_MERCHANT_NAME no longer overwrites the name.
+      this.db.exec("ALTER TABLE merchant ADD COLUMN name_set_by_operator INTEGER NOT NULL DEFAULT 0");
+    }
+    const setupTokenColumns = this.db.prepare("PRAGMA table_info(merchant_setup_token)").all() as Array<{ name: string }>;
+    if (!setupTokenColumns.some((column) => column.name === "used_at")) {
+      this.db.exec("ALTER TABLE merchant_setup_token ADD COLUMN used_at TEXT");
+    }
     const quoteColumns = this.db.prepare("PRAGMA table_info(quote)").all() as Array<{ name: string }>;
+    if (!quoteColumns.some((column) => column.name === "network")) {
+      // D4: a quote keeps the network it was priced on. Every quote before this column was a testnet quote.
+      this.db.exec("ALTER TABLE quote ADD COLUMN network TEXT NOT NULL DEFAULT 'stellar:testnet'");
+    }
     if (!quoteColumns.some((column) => column.name === "agent_key_id")) {
       this.db.exec("ALTER TABLE quote ADD COLUMN agent_key_id TEXT");
     }
@@ -229,12 +250,17 @@ export class SetarehDatabase {
 
   /**
    * Registers or refreshes a store from this instance's environment. Once the store itself has set its
-   * payout address and caps (configured_by = 'owner'), the environment no longer overwrites them.
+   * payout address and caps (configured_by = 'owner'), the environment no longer overwrites them. A name
+   * the operator set with `merchant rename` also wins over SETAREH_MERCHANT_NAME, and the start log says so.
    */
   upsertMerchant(merchant: { id: string; name: string; shopDomain: string; shopifyCredentialsRef?: string; stellarRecipient: string; maxOrderUsdc?: number | null; maxDayUsdc?: number | null }) {
     const at = now();
+    const existing = this.getMerchant(merchant.id);
+    if (existing?.configuredBy === "env" && existing.nameSetByOperator && existing.name !== merchant.name) {
+      log("warn", "merchant.env_name_ignored", { merchantId: merchant.id, reason: "renamed_by_operator" });
+    }
     this.db.prepare(`INSERT INTO merchant (id, name, shop_domain, shopify_credentials_ref, stellar_recipient, max_order_usdc, max_day_usdc, status, configured_by, activated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'env', ?)
-      ON CONFLICT(id) DO UPDATE SET name = excluded.name, shop_domain = excluded.shop_domain, shopify_credentials_ref = excluded.shopify_credentials_ref,
+      ON CONFLICT(id) DO UPDATE SET name = CASE WHEN merchant.name_set_by_operator = 1 THEN merchant.name ELSE excluded.name END, shop_domain = excluded.shop_domain, shopify_credentials_ref = excluded.shopify_credentials_ref,
         stellar_recipient = excluded.stellar_recipient, max_order_usdc = COALESCE(excluded.max_order_usdc, merchant.max_order_usdc), max_day_usdc = COALESCE(excluded.max_day_usdc, merchant.max_day_usdc),
         activated_at = COALESCE(merchant.activated_at, excluded.activated_at)
       WHERE merchant.configured_by = 'env'`).run(
@@ -279,7 +305,7 @@ export class SetarehDatabase {
   completeMerchantSetup(input: { shopDomain: string; name: string; stellarRecipient: string; maxOrderUsdc: number; maxDayUsdc: number }): MerchantRecord {
     const existing = this.getMerchantByShop(input.shopDomain);
     if (!existing) throw new Error("Merchant not found.");
-    this.db.prepare("UPDATE merchant SET name = ?, stellar_recipient = ?, max_order_usdc = ?, max_day_usdc = ?, status = 'active', configured_by = 'owner', activated_at = COALESCE(activated_at, ?) WHERE id = ?")
+    this.db.prepare("UPDATE merchant SET name = ?, name_set_by_operator = 0, stellar_recipient = ?, max_order_usdc = ?, max_day_usdc = ?, status = 'active', configured_by = 'owner', activated_at = COALESCE(activated_at, ?) WHERE id = ?")
       .run(input.name, input.stellarRecipient, input.maxOrderUsdc, input.maxDayUsdc, now(), existing.id);
     const action = !existing.stellarRecipient ? "recipient_set" : existing.stellarRecipient !== input.stellarRecipient ? "recipient_changed" : "recipient_unchanged";
     log(action === "recipient_changed" ? "warn" : "info", "merchant.setup_completed", { merchantId: existing.id, action });
@@ -291,16 +317,35 @@ export class SetarehDatabase {
     return this.db.prepare("UPDATE merchant SET max_order_usdc = ?, max_day_usdc = ? WHERE id = ?").run(limits.maxOrderUsdc, limits.maxDayUsdc, id).changes === 1;
   }
 
+  /** Operator-only (npm run merchant -- network). The setup page never calls this. Quotes keep the network they were priced on. */
+  setMerchantNetwork(id: string, network: string) {
+    return this.db.prepare("UPDATE merchant SET network = ? WHERE id = ?").run(network, id).changes === 1;
+  }
+
+  /** Operator-side display name, for a store left with its technical id as name. Pins it against the environment. */
+  setMerchantName(id: string, name: string) {
+    return this.db.prepare("UPDATE merchant SET name = ?, name_set_by_operator = 1 WHERE id = ?").run(name, id).changes === 1;
+  }
+
   setMerchantStatus(id: string, status: MerchantStatus) {
     return this.db.prepare("UPDATE merchant SET status = ? WHERE id = ?").run(status, id).changes === 1;
   }
 
-  /** USDC a store already has committed in a period: paid or in-flight quotes, plus unpaid quotes that can still be paid. */
-  committedUsdc(merchantId: string, since: string, at = now()): number {
+  /**
+   * USDC a store already has committed in a period on one network: paid or in-flight quotes, plus unpaid
+   * quotes that can still be paid. Testnet USDC has no value, so it never counts against a pubnet cap.
+   */
+  committedUsdc(merchantId: string, since: string, at = now(), network = "stellar:testnet"): number {
     const row = this.db.prepare(`SELECT COALESCE(SUM(CAST(total_usdc AS REAL)), 0) AS total FROM quote
-      WHERE merchant_id = ? AND created_at >= ? AND (status IN (${DAILY_CAP_COMMITTED.map(() => "?").join(", ")}) OR (status IN ('quoted', 'payment_required') AND expires_at > ?))`)
-      .get(merchantId, since, ...DAILY_CAP_COMMITTED, at) as { total: number };
+      WHERE merchant_id = ? AND network = ? AND created_at >= ? AND (status IN (${DAILY_CAP_COMMITTED.map(() => "?").join(", ")}) OR (status IN ('quoted', 'payment_required') AND expires_at > ?))`)
+      .get(merchantId, network, since, ...DAILY_CAP_COMMITTED, at) as { total: number };
     return Number(row.total);
+  }
+
+  /** Status and expiry of a store's quotes on one network, for the operator's report after a change of network. */
+  listQuotesOfMerchant(merchantId: string, network: string): Array<{ quoteId: string; status: QuoteStatus; expiresAt: string }> {
+    const rows = this.db.prepare("SELECT id, status, expires_at FROM quote WHERE merchant_id = ? AND network = ?").all(merchantId, network) as Array<{ id: string; status: QuoteStatus; expires_at: string }>;
+    return rows.map((row) => ({ quoteId: row.id, status: row.status, expiresAt: row.expires_at }));
   }
 
   /** Stores only the hash of an agent key; the key itself is shown once by whoever created it. */
@@ -328,23 +373,30 @@ export class SetarehDatabase {
     return Number(this.db.prepare("UPDATE agent_key SET revoked_at = ? WHERE (id = ? OR prefix = ?) AND revoked_at IS NULL").run(now(), idOrPrefix, idOrPrefix).changes);
   }
 
-  createSetupToken(tokenHash: string, shop: string, expiresAt: string) {
-    this.db.prepare("DELETE FROM merchant_setup_token WHERE expires_at <= ? OR shop = ?").run(now(), shop);
+  /**
+   * A new link supersedes any earlier one of the same shop (it expires at once). Spent and expired rows
+   * are kept for SETUP_TOKEN_RETENTION_MS so an old link can still say which store it was for; after that
+   * they are deleted and the link is indistinguishable from one that never existed.
+   */
+  createSetupToken(tokenHash: string, shop: string, expiresAt: string, at = Date.now()) {
+    this.db.prepare("DELETE FROM merchant_setup_token WHERE expires_at <= ?").run(new Date(at - SETUP_TOKEN_RETENTION_MS).toISOString());
+    this.db.prepare("UPDATE merchant_setup_token SET expires_at = ? WHERE shop = ? AND used_at IS NULL AND expires_at > ?").run(new Date(at).toISOString(), shop, new Date(at).toISOString());
     this.db.prepare("INSERT INTO merchant_setup_token (token_hash, shop, expires_at) VALUES (?, ?, ?)").run(tokenHash, shop, expiresAt);
   }
 
-  /** Reads a live setup token without spending it (the form is shown first, saved later). */
-  peekSetupToken(tokenHash: string): { shop: string } | undefined {
-    const row = this.db.prepare("SELECT shop, expires_at FROM merchant_setup_token WHERE token_hash = ?").get(tokenHash) as { shop: string; expires_at: string } | undefined;
-    if (!row || new Date(row.expires_at).getTime() <= Date.now()) return undefined;
-    return { shop: row.shop };
+  /** Reads a setup token without spending it (the form is shown first, saved later). */
+  findSetupToken(tokenHash: string, at = Date.now()): SetupTokenLookup | undefined {
+    const row = this.db.prepare("SELECT shop, expires_at, used_at FROM merchant_setup_token WHERE token_hash = ?").get(tokenHash) as { shop: string; expires_at: string; used_at: string | null } | undefined;
+    if (!row) return undefined;
+    const state = row.used_at !== null ? "used" : new Date(row.expires_at).getTime() <= at ? "expired" : "live";
+    return { shop: row.shop, expiresAt: row.expires_at, state };
   }
 
-  /** Spends the token in the statement that reads it, so one link saves a store's setup at most once. */
-  consumeSetupToken(tokenHash: string): { shop: string } | undefined {
-    const row = this.db.prepare("DELETE FROM merchant_setup_token WHERE token_hash = ? RETURNING shop, expires_at").get(tokenHash) as { shop: string; expires_at: string } | undefined;
-    if (!row || new Date(row.expires_at).getTime() <= Date.now()) return undefined;
-    return { shop: row.shop };
+  /** Spends the token in the statement that checks it, so one link saves a store's setup at most once. */
+  consumeSetupToken(tokenHash: string, at = Date.now()): { shop: string } | undefined {
+    const iso = new Date(at).toISOString();
+    const row = this.db.prepare("UPDATE merchant_setup_token SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING shop").get(iso, tokenHash, iso) as { shop: string } | undefined;
+    return row ? { shop: String(row.shop) } : undefined;
   }
 
   /** Sliding-window rate limit kept on disk, so a restart does not hand every client a fresh quota. */
@@ -360,11 +412,11 @@ export class SetarehDatabase {
   /** Drops hits of buckets nobody asked about again; called by the settlement worker's daily pass. */
   pruneRateHits(olderThan: number) { return Number(this.db.prepare("DELETE FROM rate_hit WHERE at <= ?").run(olderThan).changes); }
 
-  createQuote(input: Omit<QuoteRecord, "createdAt" | "fxSource"> & { fxSource?: string }): QuoteRecord {
-    const quote: QuoteRecord = { ...input, fxSource: input.fxSource ?? "configured_demo_rate", createdAt: now() };
-    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt);
+  createQuote(input: Omit<QuoteRecord, "createdAt" | "fxSource" | "network"> & { fxSource?: string; network?: string }): QuoteRecord {
+    const quote: QuoteRecord = { ...input, network: input.network ?? "stellar:testnet", fxSource: input.fxSource ?? "configured_demo_rate", createdAt: now() };
+    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt);
     this.recordTransition(quote.id, null, quote.status);
     return quote;
   }
@@ -620,7 +672,7 @@ export class SetarehDatabase {
 
   private quoteFromRow(row: Record<string, unknown>): QuoteRecord {
     return {
-      id: String(row.id), merchantId: String(row.merchant_id), agentKeyId: row.agent_key_id === null || row.agent_key_id === undefined ? null : String(row.agent_key_id), status: row.status as QuoteStatus,
+      id: String(row.id), merchantId: String(row.merchant_id), agentKeyId: row.agent_key_id === null || row.agent_key_id === undefined ? null : String(row.agent_key_id), network: String(row.network ?? "stellar:testnet"), status: row.status as QuoteStatus,
       currencyShopify: String(row.currency_shopify), totalShopify: String(row.total_shopify), currencyPayment: String(row.currency_payment), totalUsdc: String(row.total_usdc), fxRate: String(row.fx_rate), fxSource: String(row.fx_source), expiresAt: String(row.expires_at), shippingAddressJson: String(row.shipping_address_json), lineItemsJson: String(row.line_items_json), email: String(row.email), shopifyDraftOrderId: String(row.shopify_draft_order_id), idempotencyKey: String(row.idempotency_key), createdAt: String(row.created_at),
     };
   }
@@ -630,7 +682,7 @@ export class SetarehDatabase {
     return {
       id: String(row.id), name: String(row.name), shopDomain: String(row.shop_domain), shopifyCredentialsRef: String(row.shopify_credentials_ref), stellarRecipient: String(row.stellar_recipient),
       network: String(row.network), maxOrderUsdc: amount(row.max_order_usdc), maxDayUsdc: amount(row.max_day_usdc), status: row.status as MerchantStatus,
-      configuredBy: row.configured_by === "owner" ? "owner" : "env", activatedAt: row.activated_at === null || row.activated_at === undefined ? null : String(row.activated_at),
+      configuredBy: row.configured_by === "owner" ? "owner" : "env", nameSetByOperator: Number(row.name_set_by_operator ?? 0) === 1, activatedAt: row.activated_at === null || row.activated_at === undefined ? null : String(row.activated_at),
     };
   }
 

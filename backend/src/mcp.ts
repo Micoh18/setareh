@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { CommerceService } from "./commerce.js";
+import { CommerceService, asNetwork } from "./commerce.js";
+import { valueNotice } from "./networks.js";
 import type { SetarehConfig } from "./config.js";
 import { result, traced } from "./mcp-tools.js";
 
@@ -32,13 +33,13 @@ export function createMcpServer(commerce: CommerceService, config: SetarehConfig
     inputSchema: { merchantId: merchantField, items: z.array(itemSchema).min(1).max(10), email: z.string().email(), shippingAddress: addressSchema, userConfirmed: z.literal(true) },
   }, traced("create_quote", async (input) => result(await commerce.createQuote({ ...input, merchantId: store(input.merchantId) }))));
   server.registerTool("pay_and_place_order", {
-    title: "Obtener el endpoint pagable de una cotización", description: "Devuelve el endpoint HTTP x402 que debe invocar la wallet del agente. El endpoint responde 402, liquida USDC Stellar testnet y crea una orden Shopify exactamente una vez.",
+    title: "Obtener el endpoint pagable de una cotización", description: "Devuelve el endpoint HTTP x402 que debe invocar la wallet del agente. El endpoint responde 402, liquida USDC en la red del quote (testnet: sin valor; pubnet: USDC real) y crea una orden Shopify exactamente una vez.",
     inputSchema: { quoteId: z.string().uuid(), userConfirmed: z.literal(true) },
   }, traced("pay_and_place_order", async ({ quoteId }) => {
     const quote = commerce.getPayableQuote(quoteId);
     const path = `/v1/quotes/${quoteId}/pay-and-place`;
     const endpoint = config.baseUrl ? new URL(path, config.baseUrl).toString() : path;
-    return result({ status: "payment_required", quoteId, endpoint, method: "POST", body: { userConfirmed: true }, payment: { network: config.stellarNetwork, asset: config.stellarAsset, amount: quote.totalUsdc, payTo: commerce.recipientFor(quote), expiresAt: quote.expiresAt }, disclosure: "The agent wallet must call this endpoint with x402. Setareh never receives the wallet private key." });
+    return result({ status: "payment_required", quoteId, endpoint, method: "POST", body: { userConfirmed: true }, payment: { network: quote.network, asset: config.stellarAsset, amount: quote.totalUsdc, valueNotice: valueNotice(asNetwork(quote.network)), payTo: commerce.recipientFor(quote), expiresAt: quote.expiresAt }, disclosure: "The agent wallet must call this endpoint with x402. Setareh never receives the wallet private key." });
   }));
   server.registerTool("get_order_status", {
     title: "Consultar orden Setareh", description: "Devuelve el estado de orden Shopify y un resumen seguro del settlement Stellar. Acepta el orderId de Setareh/Shopify o el quoteId si la compra está en revisión manual.",

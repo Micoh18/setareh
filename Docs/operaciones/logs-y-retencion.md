@@ -16,10 +16,12 @@ de datos, no el stream de logs.
   `status`, `outcome`, `verdict`, `reason`, `errorCode`, `message`,
   `transactionHash`, `network`, `amount`, `method`, `route`, `httpStatus`,
   `durationMs`, `operation`, `attempt`, `tool`, `shop`, `action`, `transport`,
-  `url`, `authMode`, `oauthRoutes`.
+  `url`, `authMode`, `oauthRoutes`, `merchantId` y `agentKey` (sólo el
+  prefijo público de la clave).
 - **Redacción.** Todo texto pasa por filtros antes de escribirse: correos →
   `[email]`; seeds Stellar → `[stellar-secret]`; tokens de Shopify →
-  `[shopify-token]`; cabeceras `Bearer`/`Basic` → `[credential]`; blobs
+  `[shopify-token]`; cabeceras `Bearer`/`Basic` → `[credential]`; claves de
+  agente completas → `[agent-key]`; blobs
   codificados largos (pagos firmados, XDR) → `[blob]`. Los textos se truncan a
   300 caracteres.
 - **Nunca se registran.** Variables de las llamadas a Shopify, argumentos de las
@@ -41,7 +43,7 @@ fuera de la lista o un secreto sin redactar llega a una línea de log.
 | Stream de logs del servidor | Líneas JSON redactadas. | La del proveedor de despliegue: corta y no garantizada. Setareh no la extiende ni exporta automáticamente. |
 | `quote_event` | Transiciones de estado por quote con `correlationId` y hora. Sin datos personales. | Mientras exista el piloto: es la pista de auditoría. |
 | `payment_attempt` | Resultado de cada intento de pago: motivo, dirección pública del pagador, monto, ledger de expiración. | Mientras exista el piloto. |
-| `quote`, `payment`, `orders` | Líneas, montos, correo y dirección de envío de la persona compradora, hash Stellar, receipt del facilitador, IDs de orden. | Hoy indefinida. Objetivo declarado más abajo. |
+| `quote`, `payment`, `orders` | Líneas, montos, correo y dirección de envío de la persona compradora, hash Stellar, receipt del facilitador, IDs de orden. | Correo, dirección y receipt se purgan solos según la política de abajo; montos, estados, hash e IDs se conservan mientras exista el piloto. |
 | Snapshots del volumen | Copia de la base de datos. | Valores por defecto del proveedor. Contienen datos personales y tokens cifrados, sin la clave de cifrado. |
 | Métricas | Agregados por estado, latencias y tasas de error, calculados bajo demanda. Sin datos personales. | Se publican agregados en [Evidencia](/evidencia/). |
 | Shopify | Draft, orden, nota, etiqueta `setareh` y metafield `setareh.stellar_payment`. | Política de Shopify y del comercio. |

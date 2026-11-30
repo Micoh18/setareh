@@ -7,8 +7,8 @@ Con `PORT=4020`, Setareh expone estos endpoints HTTP:
 
 | Método | Ruta | Uso |
 | --- | --- | --- |
-| `GET` | `/health` | Comprobación de vida, red configurada y si la API exige claves de agente. |
-| `GET` | `/v1/merchants/:merchantId` | Nombre, estado, red y topes de la tienda de la clave. |
+| `GET` | `/health` | Comprobación de vida, estado del cerrojo de `stellar:pubnet`, red de cada tienda activa (por nombre comercial) y si la API exige claves de agente. |
+| `GET` | `/v1/merchants/:merchantId` | Nombre, estado, red (`payment.network`, `payment.valueNotice`) y topes que se aplican a la tienda de la clave. |
 | `GET` | `/v1/catalog?query=&limit=` | Catálogo de variantes activas. |
 | `GET` | `/v1/availability/:variantId?quantity=` | Stock reconsultado de una variante. |
 | `POST` | `/v1/quotes` | Crear quote confirmado. |
@@ -22,7 +22,7 @@ además estas rutas, usadas por Shopify y no por agentes:
 | --- | --- | --- |
 | `GET` | `/shopify/install?shop=<tienda>.myshopify.com` | Inicia la autorización y redirige a Shopify. |
 | `GET` | `/shopify/oauth/callback` | Recibe el código, verifica HMAC y `state`, guarda tokens cifrados, registra la tienda y redirige a su página de configuración. |
-| `GET` / `POST` | `/shopify/setup?token=` | Página donde la tienda escribe su dirección Stellar y sus topes. El enlace sirve una vez y vence a los 30 minutos. |
+| `GET` / `POST` | `/shopify/setup?token=` | Página donde la tienda escribe su dirección Stellar y sus topes. El enlace sirve una vez y vence a las 2 horas. Un enlace vencido, ya usado o desconocido responde `410` con una página que explica cómo obtener uno nuevo. |
 | `POST` | `/shopify/webhooks/app-uninstalled` | Verifica la firma del webhook, borra los tokens de la tienda y la deja sin aceptar quotes nuevos. |
 
 ## Identificar al agente
@@ -51,7 +51,9 @@ del tope por día, responde `402` con `order_limit_exceeded` o
 `daily_limit_exceeded` (ver [Errores esperados](#errores-esperados)).
 
 Si cabe, crea un draft en Shopify y responde `201` con un `quoteId`, totales,
-vencimiento y requisitos del pago. Trátalo como un valor sensible operativo:
+vencimiento y requisitos del pago. `payment.network` es la red de la tienda en
+ese momento y queda fija en el quote; `payment.valueNotice` la dice en palabras:
+`"USDC de testnet, sin valor"` o `"USDC real"`. Trátalo como un valor sensible operativo:
 no lo publiques con datos de dirección o correo.
 
 ## Pagar `pay-and-place`
@@ -69,8 +71,9 @@ Setareh responde `402 Payment Required` con requisitos de x402. El
 destinatario (`payTo`) es la dirección de la tienda del quote. La wallet debe
 leerlos antes de firmar y verificar como mínimo:
 
-- red `stellar:testnet`;
-- activo USDC testnet correcto;
+- red: la del quote (`stellar:testnet` salvo que su tienda esté en
+  `stellar:pubnet`) y una que la wallet acepte;
+- activo: el USDC de esa red;
 - destinatario igual al del quote;
 - importe exacto y dentro de su límite local;
 - quote aún vigente.
@@ -108,7 +111,8 @@ quote de 10 USDC, decodificada:
 | --- | --- |
 | `scheme` | Siempre `exact`: el monto no se negocia. |
 | `amount` | Total del quote en unidades de 7 decimales (`100000000` = 10 USDC). |
-| `asset` | Contrato del USDC de testnet (Stellar Asset Contract). |
+| `network` | La red del quote. Cada `402` nombra una sola. |
+| `asset` | Contrato del USDC de esa red (Stellar Asset Contract). |
 | `payTo` | Dirección de la tienda dueña del quote. |
 | `extra.paymentFlow` | `upfront`: el pago se liquida antes de crear la orden. |
 | `extra.areFeesSponsored` | Lo declara el facilitador configurado; con el público, `true`. |
@@ -130,8 +134,11 @@ y sólo entonces intenta completar el draft Shopify una vez.
 La guía oficial de Stellar para x402 también indica inspeccionar el header
 `payment-required` antes de pagar. [Pay for APIs with x402](https://developers.stellar.org/docs/tools/cli/agent-cli/guides/pay-for-apis-x402/)
 
-Setareh restringe el MVP al identificador canónico de USDC testnet que provee
-`@x402/stellar`. El facilitador participa en el camino de pago: elegirlo es una
+Setareh acepta sólo el identificador canónico de USDC que provee
+`@x402/stellar` para la red del quote. Un hash de otra red nunca completa un
+quote, en ninguna dirección: si el facilitador informa otra red, el quote queda
+en `manual_review` sin registrar el pago, y la verificación lee sólo el RPC y el
+Horizon de la red del quote. Ver [red por tienda y kill-switch](/operaciones/red-y-kill-switch/). El facilitador participa en el camino de pago: elegirlo es una
 decisión de confianza y debe revisarse antes de cualquier uso fuera del demo.
 
 ## Errores esperados
@@ -140,10 +147,10 @@ decisión de confianza y debe revisarse antes de cualquier uso fuera del demo.
 | --- | --- |
 | `400` | Cuerpo o dirección no cumple el esquema. |
 | `401` | Falta la clave de agente, no es válida o fue revocada (`invalid_agent_key`), o no corresponde a esa tienda, quote u orden (`agent_key_wrong_merchant`). |
-| `402` sin cabecera `PAYMENT-REQUIRED` | Tope de la tienda: `order_limit_exceeded` o `daily_limit_exceeded`. No es un desafío de pago; el cuerpo trae `limitUsdc`, `requestedUsdc` y, para el tope diario, `committedUsdc` y `resetsAt`. No se creó quote ni draft. |
+| `402` sin cabecera `PAYMENT-REQUIRED` | Tope de la tienda: `order_limit_exceeded` o `daily_limit_exceeded`. No es un desafío de pago; el cuerpo trae `limitUsdc`, `requestedUsdc`, `network` y, para el tope diario, `committedUsdc` y `resetsAt`. En `stellar:pubnet` `limitUsdc` es el menor entre el tope de la tienda y el tope duro (5 por orden, 20 por día) y el cuerpo trae `hardCapped: true`. No se creó quote ni draft. |
 | `402` con cabecera `PAYMENT-REQUIRED` | Desafío x402 de `pay-and-place`. |
 | `404` | Merchant, quote, variante u orden no existe. |
-| `409` | Quote vencido, ya pagado o no pagable, un pago del mismo quote en curso (`payment_in_progress`), stock no disponible, o tienda que no acepta compras (`merchant_not_enabled`). |
+| `409` | Quote vencido, ya pagado o no pagable, un pago del mismo quote en curso (`payment_in_progress`), stock no disponible, tienda que no acepta compras (`merchant_not_enabled`), tienda en una red que esta instancia no tiene abierta (`network_not_available`), o quote de una red que su tienda ya no acepta (`quote_network_disabled`, tras el kill-switch: no trae requisitos de pago y no se cobró nada; pide un quote nuevo). |
 | `429` | Límite de quotes por clave o por tienda, o demasiados intentos sin clave válida. Trae `Retry-After`. |
 | `500` | Error inesperado; no reintentes un pago a ciegas. Consulta estado y concilia. |
 
@@ -163,5 +170,7 @@ Desde el 20 de octubre de 2026 la API del piloto está publicada en
   responde `429` con `Retry-After`.
 - Los agentes se identifican con una clave ligada a una tienda. No hay WAF.
   Sigue siendo un entorno de piloto en `stellar:testnet`; no acepta dinero real.
+  El soporte de `stellar:pubnet` existe en el código, apagado: ninguna tienda
+  está en pubnet.
 
 Durante el desarrollo local, mantén la API en loopback (`127.0.0.1`).
