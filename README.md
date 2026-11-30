@@ -130,7 +130,17 @@ Una confirmación se interpreta en contexto del último quote activo: respuestas
 
 ## Inicio rápido
 
-### Requisitos
+### Comprar como agente
+
+Para comprar en una tienda conectada a Setareh desde tu propia máquina no hace falta clonar este repositorio. Con Node.js 22 o superior y Claude Code instalados:
+
+```sh
+npx -y setareh-agent@0.3.0 init
+```
+
+`init` crea una wallet Stellar testnet en tu computador (la clave secreta queda en `~/.setareh/agent.env` y no se imprime), guarda tu clave de agente, consigue XLM y USDC de prueba y registra el servidor MCP del lado comprador en Claude Code con la versión fija. `npx -y setareh-agent@0.3.0 check` revisa todo sin firmar nada. En Windows, desde PowerShell, usa `npx.cmd`. La guía para personas evaluadoras está en [Reproducir el piloto](Docs/agentes/reproducir-el-piloto.md) y el paquete en [`packages/agent`](packages/agent/README.md).
+
+### Operar el servicio: requisitos
 
 - Node.js 24 o superior.
 - Una app instalada en Shopify con `read_products`, `read_inventory`, `write_draft_orders`, `read_orders` y `write_orders`.
@@ -176,7 +186,7 @@ cwd = "C:/ruta/a/setareh/backend"
 
 La herramienta `pay_and_place_order` devuelve una URL HTTP completa cuando `SETAREH_BASE_URL` está configurada.
 
-Para un agente que compra desde otra máquina (por ejemplo, una persona evaluadora), `.mcp.json` en la raíz declara el servidor del lado comprador (`backend/src/agent-mcp.ts`): usa la API pública y firma con la wallet de `backend/agent.env`. Claude Code lo carga solo; la guía completa está en `Docs/agentes/reproducir-el-piloto.md`.
+El servidor del lado comprador (`backend/src/agent-mcp.ts`) se distribuye como el paquete `setareh-agent` (ver [Comprar como agente](#comprar-como-agente)). Desde un clon, `.mcp.json` en la raíz lo declara con la wallet de `backend/agent.env` y Claude Code lo carga solo.
 
 ## Seguridad y límites
 
@@ -193,11 +203,13 @@ Para un agente que compra desde otra máquina (por ejemplo, una persona evaluado
 ```text
 .
 ├── packages/brand/              # tokens, fuentes y activos de marca compartidos
+├── packages/agent/              # paquete npm setareh-agent, compilado desde backend/src
 ├── landing/                     # setareh.site (Astro estático)
 ├── backend/                     # MCP, API HTTP x402 y lógica de comercio
 │   ├── src/commerce.ts          # ciclo quote → pago → orden
 │   ├── src/http.ts              # endpoint HTTP protegido por x402
 │   ├── src/mcp.ts               # herramientas MCP
+│   ├── src/agent-mcp.ts         # MCP del lado comprador (paquete setareh-agent)
 │   ├── src/shopify.ts           # cliente Shopify Admin API
 │   └── src/doctor.ts            # preflight de demo
 ├── micohstore-shopify-theme/    # tema Shopify del comercio piloto
