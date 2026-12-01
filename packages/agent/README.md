@@ -20,7 +20,7 @@ Fija siempre la versión. En Windows, desde PowerShell, escribe `npx.cmd` en
 vez de `npx`.
 
 ```sh
-npx -y setareh-agent@0.3.0 init
+npx -y setareh-agent@0.3.2 init
 ```
 
 Prepara la máquina y se puede repetir sin riesgo: una segunda corrida usa la
@@ -43,7 +43,7 @@ misma wallet y deja un solo registro.
 6. Termina con el mismo chequeo que `check`.
 
 ```sh
-npx -y setareh-agent@0.3.0 check
+npx -y setareh-agent@0.3.2 check
 ```
 
 Revisa Node, el archivo de configuración, el servicio, la clave de agente y
@@ -51,7 +51,7 @@ la wallet (cuenta, XLM, trustline y USDC). No firma ni paga nada. Sale con
 código distinto de cero si algo falta; `--json` entrega el informe crudo.
 
 ```sh
-npx -y setareh-agent@0.3.0 mcp
+npx -y setareh-agent@0.3.2 mcp
 ```
 
 El servidor MCP por `stdio`, con siete herramientas: `check_setup`,
@@ -68,7 +68,7 @@ en el archivo que indique la variable `SETAREH_AGENT_ENV_FILE`:
 SETAREH_API_URL=https://api.setareh.site
 SETAREH_AGENT_KEY=sak_…
 AGENT_STELLAR_PRIVATE_KEY=S…
-AGENT_MAX_USDC=5
+AGENT_MAX_USDC=20
 ```
 
 `AGENT_STELLAR_PRIVATE_KEY` mueve los fondos de la wallet: no compartas ni
