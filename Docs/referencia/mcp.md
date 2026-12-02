@@ -111,7 +111,7 @@ devuelve la clave secreta al agente.
 Se distribuye como el paquete npm `setareh-agent`, con versión fija:
 
 ```sh
-npx -y setareh-agent@0.3.0 init
+npx -y setareh-agent@0.3.2 init
 ```
 
 `init` genera la wallet testnet en la máquina (la clave secreta queda en
@@ -128,11 +128,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "setareh-agent@0.3.0", "mcp"]
+args = ["-y", "setareh-agent@0.3.2", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"setareh-agent@0.3.0", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"setareh-agent@0.3.2", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 

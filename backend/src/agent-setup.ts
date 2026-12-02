@@ -22,8 +22,8 @@ export const USDC_TARGET = "20";
 export const USDC_MINIMUM = 5;
 /** Never spend more testnet XLM than this on the swap, whatever the order book says. */
 export const MAX_XLM_FOR_USDC = 500;
-/** The evaluator guide's spending cap: the test product costs less, anything above it is refused locally. */
-export const DEFAULT_MAX_USDC = "5";
+/** The evaluator guide's spending cap, equal to the test USDC the wallet is funded with: anything above it is refused locally. */
+export const DEFAULT_MAX_USDC = "20";
 export const MCP_SERVER_NAME = "setareh";
 
 // ---------------------------------------------------------------------------------------------
@@ -101,6 +101,8 @@ export function prepareEnvFile(file: string, agentKey: string | undefined): EnvF
 
 export type AccountBalances = { xlm: number; usdc?: number };
 
+const SUBMIT_TIMEOUT_SECONDS = 120;
+
 /** The few testnet operations init needs, behind an interface so tests run without a network. */
 export type TestnetLedger = {
   balances(publicKey: string): Promise<AccountBalances | undefined>;
@@ -115,9 +117,17 @@ export function horizonLedger(options: { horizonUrl?: string; friendbotUrl?: str
   const fetchImpl = options.fetchImpl ?? fetch;
   const submit = async (keypair: Keypair, operation: xdr.Operation) => {
     const account = await server.loadAccount(keypair.publicKey());
-    const transaction = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET }).addOperation(operation).setTimeout(60).build();
+    // Expiry counted from Horizon's clock: a computer running a minute behind would otherwise sign a transaction that is already too late.
+    const timebounds = await server.fetchTimebounds(SUBMIT_TIMEOUT_SECONDS);
+    const transaction = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET, timebounds }).addOperation(operation).build();
     transaction.sign(keypair);
-    await server.submitTransaction(transaction);
+    try {
+      await server.submitTransaction(transaction);
+    } catch (error) {
+      const codes = (error as { response?: { data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } } }).response?.data?.extras?.result_codes;
+      if (!codes) throw error;
+      throw new Error(`La red de prueba rechazó la transacción (${[codes.transaction, ...(codes.operations ?? [])].filter(Boolean).join(", ")})`, { cause: error });
+    }
   };
   return {
     async balances(publicKey) {

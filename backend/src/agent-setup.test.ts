@@ -99,7 +99,7 @@ test("prepareEnvFile creates a complete agent.env once and never replaces its wa
     const values = dotenv.parse(readFileSync(file, "utf8"));
     assert.equal(values.SETAREH_API_URL, DEFAULT_API_URL);
     assert.equal(values.SETAREH_AGENT_KEY, AGENT_KEY);
-    assert.equal(values.AGENT_MAX_USDC, "5");
+    assert.equal(values.AGENT_MAX_USDC, "20");
     assert.doesNotThrow(() => Keypair.fromSecret(values.AGENT_STELLAR_PRIVATE_KEY!));
     if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600, "only the owner can read the wallet secret");
 

@@ -60,7 +60,7 @@ Ten a mano tu clave de agente (`sak_...`). En PowerShell pega esta línea y
 pulsa Enter (es `npx.cmd`, no `npx`):
 
 ```powershell
-npx.cmd -y setareh-agent@0.3.0 init
+npx.cmd -y setareh-agent@0.3.2 init
 ```
 
 Te pide la clave de agente: pégala y pulsa Enter. Desde ahí trabaja solo,
@@ -72,7 +72,7 @@ uno o dos minutos:
 2. Comprueba tu clave de agente con Setareh.
 3. Pide XLM de prueba para las comisiones, habilita el USDC de prueba en la
    wallet y cambia un poco de ese XLM por 20 USDC de prueba.
-4. Registra el agente en Claude Code, fijo en la versión `0.3.0`.
+4. Registra el agente en Claude Code, fijo en la versión `0.3.2`.
 5. Revisa todo y termina con una línea que dice qué sigue.
 
 Si todo fue bien, la última línea empieza con **Todo listo**. Si alguna línea
@@ -88,11 +88,11 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```powershell
-npx.cmd -y setareh-agent@0.3.0 check
+npx.cmd -y setareh-agent@0.3.2 check
 ```
 
 El archivo `.setareh\agent.env` nunca se envía a nadie. El tope de gasto
-queda en 5 USDC por pago: el agente local se niega a firmar cualquier pago
+queda en 20 USDC por pago: el agente local se niega a firmar cualquier pago
 mayor, aunque alguien se lo pida. El producto de prueba cuesta menos.
 
 ## 3. Abrir el agente y hacer la compra
@@ -175,7 +175,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.0`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.2`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (tecla
 Windows+Shift+S).
 Escribe `/exit` para cerrar el agente.
@@ -203,10 +203,10 @@ Nunca envíes `.setareh\agent.env` ni nada de su contenido. El
 | Paso 2 | La última línea empieza con **Todo listo** |
 | Mensaje 1 | Todos los puntos en ok y un saldo de USDC mayor que el precio del producto |
 | Mensaje 2 | El producto aparece con `canPurchase: true` |
-| Mensaje 3 | Un `quoteId`, un total menor a 5 USDC y una hora de vencimiento a 10 minutos |
+| Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.0` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.2` |
 
 ## Si algo falla
 
@@ -234,7 +234,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete npm `setareh-agent`, versión fija `0.3.0`, con tres
+El agente es el paquete npm `setareh-agent`, versión fija `0.3.2`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc` y `--no-claude`), `check` (el
 mismo chequeo que la herramienta `check_setup`, con código de salida distinto
@@ -245,7 +245,7 @@ registra el servidor a nivel de usuario con `cmd /c`, que es como Claude Code
 arranca `npx`:
 
 ```powershell
-claude mcp add --scope user setareh -- cmd /c npx -y setareh-agent@0.3.0 mcp
+claude mcp add --scope user setareh -- cmd /c npx -y setareh-agent@0.3.2 mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -259,7 +259,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "cmd"
-args = ["/c", "npx", "-y", "setareh-agent@0.3.0", "mcp"]
+args = ["/c", "npx", "-y", "setareh-agent@0.3.2", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
