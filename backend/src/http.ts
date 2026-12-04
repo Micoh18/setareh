@@ -285,7 +285,8 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       const path = (context.transportContext as { request?: { path?: string } } | undefined)?.request?.path;
       if (!path) return;
       const quoteId = quoteIdFromPath(path);
-      const hash = transactionHash(context.result);
+      // Hashes are compared and looked up as lowercase hex, whatever the facilitator's formatting.
+      const hash = transactionHash(context.result)?.trim().toLowerCase();
       const reportedNetwork = (context.result as { network?: unknown } | undefined)?.network;
       const quoteNetwork = service.db.getQuote(quoteId)?.network;
       if (typeof reportedNetwork === "string" && reportedNetwork !== quoteNetwork) {
@@ -370,7 +371,7 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       const body = z.object({ userConfirmed: z.literal(true) }).parse(request.body);
       const quoteId = request.params.quoteId;
       const quote = service.db.getQuote(quoteId);
-      if (quote?.status === "manual_review" && !service.db.getPayment(quoteId)) throw new Error("Payment is held for manual review: the facilitator reported it on another network.");
+      if (quote?.status === "manual_review" && !service.db.getPayment(quoteId)) throw new Error("Payment is held for manual review: the settlement the facilitator reported was not accepted for this quote. Do not pay again.");
       if (quote?.status === "payment_settled" && !service.db.getPayment(quoteId)?.verified_at) {
         const verification = await service.verifySettlementWithRetries(quoteId);
         if (verification.verdict === "disagree") throw new Error("Payment is held for manual review: the network does not confirm the reported transfer.");

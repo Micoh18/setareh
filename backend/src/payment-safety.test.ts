@@ -149,6 +149,9 @@ test("a transaction hash that already settled one quote cannot settle a second o
     assert.equal(settleCalls, 2, "the facilitator did report a settlement for the second quote");
     assert.equal(run.database.getPayment(second.id), undefined);
     assert.equal(run.database.getQuote(second.id)?.status, "manual_review");
+    const attempt = run.database.getLatestPaymentAttempt(second.id);
+    assert.equal(attempt?.facilitatorTransaction, settled.transaction, "the reported hash is kept for the operator");
+    assert.equal(attempt?.errorReason, `transaction_claimed_by:${run.quote.id}`);
     assert.equal(run.database.getQuoteIdByTransaction(settled.transaction), run.quote.id);
     assert.equal(run.shopifyCalls.completeDraftOrder, 1);
     // The same hash in another letter case is the same transaction.
