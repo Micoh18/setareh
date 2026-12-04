@@ -347,6 +347,9 @@ export class CommerceService {
     if (!quote) throw new Error("Quote not found.");
     this.assertSettlementMatchesQuote(quote, payment.payload);
     if (quote.status !== "payment_submitted") throw new Error("Quote is not in a submitted payment state.");
+    // One transaction settles one quote: a facilitator that reports another quote's hash pays for nothing new.
+    const owner = payment.transactionHash ? this.db.getQuoteIdByTransaction(payment.transactionHash) : undefined;
+    if (owner && owner !== quoteId) throw new Error(`Transaction already settles quote ${owner}.`);
     this.db.recordPaymentSettled({ quoteId, network: quote.network, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: createHash("sha256").update(JSON.stringify(payment.payload)).digest("hex"), transactionHash: payment.transactionHash, receipt: payment.receipt });
   }
 

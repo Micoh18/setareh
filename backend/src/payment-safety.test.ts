@@ -43,18 +43,18 @@ async function harness(options: { quoteTtlMs: number; facilitator: FacilitatorHa
   await new Promise<void>((resolve) => appServer.on("listening", resolve));
   const appAddress = appServer.address();
   assert.ok(appAddress && typeof appAddress !== "string");
-  const endpoint = `http://127.0.0.1:${appAddress.port}/v1/quotes/${quote.id}/pay-and-place`;
+  const endpointFor = (quoteId: string) => `http://127.0.0.1:${appAddress.port}/v1/quotes/${quoteId}/pay-and-place`;
 
-  async function challenge() {
-    const unpaid = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userConfirmed: true }) });
+  async function challenge(quoteId = quote.id) {
+    const unpaid = await fetch(endpointFor(quoteId), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userConfirmed: true }) });
     assert.equal(unpaid.status, 402);
     return JSON.parse(Buffer.from(String(unpaid.headers.get("payment-required")), "base64url").toString("utf8"));
   }
 
   /** Each call signs a distinct payload, like an agent that re-signs after a timeout. */
-  function pay(accepted: { resource: unknown; accepts: unknown[] }, signature: string) {
+  function pay(accepted: { resource: unknown; accepts: unknown[] }, signature: string, quoteId = quote.id) {
     const payload = { x402Version: 2, resource: accepted.resource, accepted: accepted.accepts[0], payload: { signedAuthorization: signature } };
-    return fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(payload)).toString("base64url") }, body: JSON.stringify({ userConfirmed: true }) });
+    return fetch(endpointFor(quoteId), { method: "POST", headers: { "Content-Type": "application/json", "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(payload)).toString("base64url") }, body: JSON.stringify({ userConfirmed: true }) });
   }
 
   async function close() {
@@ -133,6 +133,28 @@ test("an expired quote cannot be claimed for settlement", async () => {
     await sleep(300);
     assert.equal(run.database.claimPaymentSubmission(run.quote.id), false);
     assert.equal(run.database.getQuote(run.quote.id)?.status, "payment_required");
+  } finally { await run.close(); }
+});
+
+test("a transaction hash that already settled one quote cannot settle a second one", async () => {
+  // P2: a faulty or malicious facilitator answers every settlement with the hash of the same earlier payment.
+  let settleCalls = 0;
+  const run = await harness({ quoteTtlMs: 60_000, facilitator: (url) => { if (url === "/settle") settleCalls += 1; return settled; } });
+  try {
+    const accepted = await run.challenge();
+    assert.equal((await run.pay(accepted, "first-signature")).status, 200);
+    const second = run.database.createQuote({ ...run.quote, id: "1c2a9f6e-0d47-4f0b-8a55-6f3f1f0c9b21", status: "quoted", shopifyDraftOrderId: "gid://shopify/DraftOrder/2", idempotencyKey: "quote:payment-safety-second" });
+    const paid = await run.pay(await run.challenge(second.id), "second-signature", second.id);
+    assert.notEqual(paid.status, 200);
+    assert.equal(settleCalls, 2, "the facilitator did report a settlement for the second quote");
+    assert.equal(run.database.getPayment(second.id), undefined);
+    assert.equal(run.database.getQuote(second.id)?.status, "manual_review");
+    assert.equal(run.database.getQuoteIdByTransaction(settled.transaction), run.quote.id);
+    assert.equal(run.shopifyCalls.completeDraftOrder, 1);
+    // The same hash in another letter case is the same transaction.
+    const third = run.database.createQuote({ ...run.quote, id: "9b1d2c3e-4f50-4a61-8b72-0c1d2e3f4a5b", status: "payment_submitted", shopifyDraftOrderId: "gid://shopify/DraftOrder/3", idempotencyKey: "quote:payment-safety-third" });
+    assert.throws(() => run.service.recordSettlement(third.id, { payload: { accepted: accepted.accepts[0] }, receipt: {}, transactionHash: settled.transaction.toUpperCase() }), /already settles quote/);
+    assert.equal(run.database.getPayment(third.id), undefined);
   } finally { await run.close(); }
 });
 

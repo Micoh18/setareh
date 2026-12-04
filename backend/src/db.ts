@@ -547,7 +547,8 @@ export class SetarehDatabase {
 
   /** Which quote, if any, already owns a Stellar transaction; one transaction can settle only one quote. */
   getQuoteIdByTransaction(transactionHash: string): string | undefined {
-    const row = this.db.prepare("SELECT quote_id FROM payment WHERE stellar_transaction_hash = ?").get(transactionHash) as { quote_id: string } | undefined;
+    // A hash is hex: the same transaction written in another case is still the same transaction.
+    const row = this.db.prepare("SELECT quote_id FROM payment WHERE lower(stellar_transaction_hash) = lower(?)").get(transactionHash) as { quote_id: string } | undefined;
     return row?.quote_id;
   }
 
