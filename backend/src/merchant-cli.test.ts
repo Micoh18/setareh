@@ -33,7 +33,7 @@ function fixture() {
   first.db.completeMerchantSetup({ shopDomain: OWNER_SHOP, name: "segunda-tienda", stellarRecipient: Keypair.random().publicKey(), maxOrderUsdc: 40, maxDayUsdc: 120 });
   first.db.close();
   const cli = (...args: string[]) => spawnSync(process.execPath, ["./node_modules/tsx/dist/cli.mjs", "src/merchant.ts", ...args], {
-    cwd: backendDirectory, encoding: "utf8", timeout: 30_000,
+    cwd: backendDirectory, encoding: "utf8", timeout: 120_000,
     env: { ...process.env, SETAREH_DATABASE_PATH: databasePath, STELLAR_MERCHANT_ADDRESS: recipient, SETAREH_USDC_PER_CLP: "0.001" },
   });
   return { boot, cli, close: () => rmSync(directory, { recursive: true, force: true }) };

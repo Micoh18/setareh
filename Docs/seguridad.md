@@ -71,7 +71,7 @@ incidente real documentado.
 | Agente intenta pagar más, con otro activo/red/destino o tras expirar el quote | El backend compara red, activo, destinatario, monto y vencimiento contra el quote congelado; tope por quote en el servidor; límite local en el cliente. | Los límites del lado agente los configura quien lo opera; el servidor sigue rechazando montos distintos al quote. |
 | Reintento concurrente crea dos órdenes o dos cargos | Una fila de pago y una orden por quote; reclamación atómica del settlement y de la creación de orden; `409` para un quote ya pagado. | Casos de infraestructura no probados pasan a conciliación, no se asumen como éxito. |
 | El facilitador no responde o responde `504` **después de haber enviado la transacción** | El quote queda en `payment_unknown`, bloqueado para nuevos pagos. Desde el 2026-11-20 un proceso interno lo concilia contra la red cada 30 segundos sin operador: si encuentra la transferencia, la verifica en Stellar RPC y en Horizon y crea la orden; si la autorización firmada expiró sin transferencia, lo cierra como impago; si en cinco minutos no hay decisión, lo deja en `manual_review`. `reconcile:payment` sigue existiendo para el caso manual (con `--tx` si el RPC ya no tiene el historial). Ocurrió el 2026-11-05 y el 2026-11-08. | El facilitador público no tiene SLA; un pago que la red no muestra en cinco minutos termina igualmente con una persona. |
-| Facilitador o RPC suplantados afirman un settlement que no ocurrió | Ninguna orden se crea por la respuesta del facilitador sola: el hash se consulta en Stellar RPC **y** en Horizon, y ambos deben mostrar una transferencia USDC del monto exacto al comercio en el mismo ledger. Un hash de otra red se rechaza en el acto; un hash con otro monto, fallido o que una de las dos fuentes contradice deja el quote en `manual_review`; un hash que ninguna fuente ve todavía espera hasta cinco minutos y después se escala. | Si RPC y Horizon fueran suplantados a la vez (o la URL de ambos en el servidor), la verificación no lo detectaría. Las URLs son configuración del servidor. Un facilitador que repita el hash de un pago anterior de la misma tienda y el mismo monto completa un segundo pedido: en el camino normal no se comprueba que el hash no pertenezca ya a otro quote (P2 del checklist). |
+| Facilitador o RPC suplantados afirman un settlement que no ocurrió | Ninguna orden se crea por la respuesta del facilitador sola: el hash se consulta en Stellar RPC **y** en Horizon, y ambos deben mostrar una transferencia USDC del monto exacto al comercio en el mismo ledger. Un hash de otra red se rechaza en el acto; un hash con otro monto, fallido o que una de las dos fuentes contradice deja el quote en `manual_review`; un hash que ninguna fuente ve todavía espera hasta cinco minutos y después se escala. | Si RPC y Horizon fueran suplantados a la vez (o la URL de ambos en el servidor), la verificación no lo detectaría. Las URLs son configuración del servidor. No se comprueba quién pagó ni que la transacción sea posterior al quote: una transferencia del monto exacto a la tienda que Setareh nunca registró podría presentarse como pago. Un hash que ya liquidó otro quote se rechaza desde el 2026-12-03 (P2 del checklist). |
 | Shopify no responde o limita las llamadas | Cada llamada tiene un plazo; las lecturas reintentan con backoff acotado y `Retry-After`; crear y completar drafts no se reintenta nunca. | Un timeout al completar el draft deja el quote en `manual_review` hasta conciliar con `reconcile:order`. |
 | Shopify falla después de un settlement válido | Se conserva evidencia y el estado pasa a `manual_review`; el runbook impide reintentar el pago a ciegas. | No hay reembolso automático. |
 | Se filtran claves, datos personales o receipts | Lista permitida y filtros en los logs; respuestas `500` genéricas; `get_order_status` entrega un resumen; CI revisa los docs; [política de logs y retención](/operaciones/logs-y-retencion/). | La purga automática de correo y dirección espera 30 días (quote vencido) o 90 (orden creada) y no toca quotes en revisión; snapshots del proveedor contienen la base; sin gestor de secretos ni DLP. |
@@ -142,7 +142,7 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
 | # | Área | Estado |
 | --- | --- | --- |
 | P1 | Verificación en RPC y Horizon antes de completar | Se cumple con límites |
-| P2 | Un hash liquida un solo quote | **No se cumple** |
+| P2 | Un hash liquida un solo quote | **No se cumple** en el commit revisado; corregido el 2026-12-03, después de la revisión |
 | P3 | Lo liquidado coincide con el quote (red, activo, destino, monto) | Se cumple con límites |
 | P4 | Hash de otra red, inexistente, con otro monto o visto por una sola fuente (F15–F17) | Se cumple con límites |
 | P5 | Idempotencia por quote, incluido el reintento concurrente | Se cumple con límites |
@@ -194,29 +194,47 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
 ### P2 · Un hash liquida un solo quote
 
 - **Afirmación.** Una transacción de Stellar sólo puede liquidar un quote.
-- **Estado: no se cumple en el camino normal de pago.** La regla existe sólo en
-  la conciliación: [`recordReconciledSettlement`](https://github.com/Micoh18/setareh/blob/7b3dd678372671d7aa13cd8ade5850c421317d3f/backend/src/commerce.ts#L330)
+- **Estado en el commit revisado: no se cumple en el camino normal de pago.**
+  La regla existía sólo en la conciliación: [`recordReconciledSettlement`](https://github.com/Micoh18/setareh/blob/7b3dd678372671d7aa13cd8ade5850c421317d3f/backend/src/commerce.ts#L330)
   y [`reconcileUnknownPayment`](https://github.com/Micoh18/setareh/blob/7b3dd678372671d7aa13cd8ade5850c421317d3f/backend/src/payment-reconciliation.ts#L34)
   rechazan un hash que ya pertenece a otro quote. El camino normal,
   [`recordSettlement`](https://github.com/Micoh18/setareh/blob/7b3dd678372671d7aa13cd8ade5850c421317d3f/backend/src/commerce.ts#L344),
-  guarda el hash que informa el facilitador sin esa comprobación, y la columna
+  guardaba el hash que informa el facilitador sin esa comprobación, y la columna
   `payment.stellar_transaction_hash` no es única
   ([esquema](https://github.com/Micoh18/setareh/blob/7b3dd678372671d7aa13cd8ade5850c421317d3f/backend/src/db.ts#L129)).
   Como P1 no exige pagador ni que la transacción sea posterior al quote, un
-  facilitador que repita el hash de un pago anterior de la misma tienda y el
-  mismo monto completa un segundo pedido sin un segundo pago. Se reprodujo con
-  los dobles de red el 2026-11-30: dos quotes de 10 USDC, un solo hash, dos
-  órdenes completadas.
-- **Pruebas.** Sin prueba automática del camino normal. La conciliación sí la
-  tiene: `payment-unknown.test.ts`, "reconciliation refuses to pick between two
-  matching transfers or reuse another quote's" y "a reconciled settlement
-  completes the order once; an unpaid verdict frees nothing to charge".
-- **Reproducir.** `grep -n getQuoteIdByTransaction backend/src/*.ts`: fuera de
-  `db.ts` sólo aparece en la conciliación (`commerce.ts` línea 266,
-  `reconcile-payment.ts`, `settlement-worker.ts`), no en `recordSettlement`.
+  facilitador que repitiera el hash de un pago anterior de la misma tienda y el
+  mismo monto completaba un segundo pedido sin un segundo pago. Se reprodujo con
+  los dobles de red el 2026-11-30, y el revisor lo reprodujo por su cuenta el
+  2026-12-03: dos quotes de 10 USDC, un solo hash, dos órdenes completadas.
+- **Corregido después de la revisión (2026-12-03).** Desde el commit
+  [`d7e31d7`](https://github.com/Micoh18/setareh/commit/d7e31d7898e551ae97686ff6c5eed56ecb9d85d0),
+  [`recordSettlement`](https://github.com/Micoh18/setareh/blob/d7e31d7898e551ae97686ff6c5eed56ecb9d85d0/backend/src/commerce.ts#L344)
+  hace la misma comprobación que la conciliación antes de guardar el pago
+  ([`getQuoteIdByTransaction`](https://github.com/Micoh18/setareh/blob/d7e31d7898e551ae97686ff6c5eed56ecb9d85d0/backend/src/db.ts#L549),
+  que compara el hash sin distinguir mayúsculas). Un hash que ya liquidó otro
+  quote no se registra: el quote queda en `manual_review`, sin pago guardado y
+  sin orden. Es la corrección que propuso el revisor. Este cambio es posterior
+  al commit revisado y no ha pasado por una revisión externa.
+- **Pruebas.** En el commit revisado, sin prueba automática del camino normal;
+  la conciliación sí la tenía: `payment-unknown.test.ts`, "reconciliation
+  refuses to pick between two matching transfers or reuse another quote's" y "a
+  reconciled settlement completes the order once; an unpaid verdict frees
+  nothing to charge". Desde la corrección: [`payment-safety.test.ts`](https://github.com/Micoh18/setareh/blob/d7e31d7898e551ae97686ff6c5eed56ecb9d85d0/backend/src/payment-safety.test.ts#L139),
+  "a transaction hash that already settled one quote cannot settle a second
+  one", que paga dos quotes por HTTP con un facilitador que repite el hash.
+- **Reproducir.** En el commit revisado,
+  `grep -n getQuoteIdByTransaction backend/src/*.ts`: fuera de `db.ts` sólo
+  aparece en la conciliación, no en `recordSettlement`. En `main`,
+  `--test-name-pattern="already settled one quote"` en
+  `src/payment-safety.test.ts`.
 - **Qué no cubre.** Exige un facilitador defectuoso o malicioso: un comprador
-  no puede hacerlo solo. Es justamente la amenaza que la verificación doble
-  pretende cubrir, así que debe corregirse antes de cualquier pago en mainnet.
+  no puede hacerlo solo. La corrección cierra el hash repetido entre quotes que
+  Setareh registró. Sigue abierto lo que P1 no comprueba: quién pagó y que la
+  transacción sea posterior al quote. Una transferencia del monto exacto a la
+  tienda que nunca pasó por Setareh podría presentarse una vez como pago de un
+  quote. La columna del hash sigue sin restricción de unicidad en la base; la
+  regla vive en el código.
 
 ### P3 · Lo liquidado coincide con el quote
 
@@ -631,11 +649,11 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
    privado; no vencen solas ni rotan.
 7. Quien controle la sesión de Shopify de una tienda puede cambiar su
    dirección de cobro; no hay confirmación por un segundo canal.
-8. Un mismo hash de Stellar puede liquidar dos quotes de la misma tienda y el
-   mismo monto si el facilitador lo informa dos veces: el camino normal de
-   pago no comprueba que el hash ya pertenezca a otro quote ni quién pagó
-   (P2 del checklist). Añadido el 2026-11-30; debe cerrarse antes de
-   cualquier pago en mainnet.
+8. El camino normal de pago no comprueba quién pagó ni que la transacción
+   sea posterior al quote (P1 y P2 del checklist). Añadido el 2026-11-30. La
+   parte más grave, que un mismo hash liquidara dos quotes de la misma tienda
+   y el mismo monto, se corrigió el 2026-12-03; esa corrección no ha pasado
+   por una revisión externa.
 9. El destinatario de un quote no se congela al cotizar (P3 del checklist).
    Añadido el 2026-11-30.
 

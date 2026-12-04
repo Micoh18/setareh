@@ -3,25 +3,29 @@ title: Revisión del flujo de pago
 description: Informe de la revisión externa del flujo de pago de Setareh, ítem por ítem contra el checklist publicado.
 ---
 
-**Estado: revisión solicitada el 2026-12-01, pendiente.** Esta página está
-vacía a propósito. La completa quien revisa, con su nombre y su veredicto; el
-equipo de Setareh no escribe resultados aquí.
+**Estado: informe recibido el 2026-12-03. Veredicto: no aprobado.** La tienda
+piloto se queda en `stellar:testnet`; no hay canario en `stellar:pubnet`.
 
-De este informe depende si la tienda piloto hace un canario en
-`stellar:pubnet` con tope de 5 USDC por orden y 20 USDC por día. Un veredicto
-"no aprobado" deja el piloto en testnet.
+Los resultados, las observaciones y el veredicto de esta página son del
+revisor, copiados sin cambios de su
+[informe en el issue #36](https://github.com/Micoh18/setareh/issues/36#issuecomment-7383657094).
+El equipo de Setareh sólo escribe en la última sección, "Respuesta del equipo".
 
 ## Datos de la revisión
 
 | Campo | Valor |
 | --- | --- |
-| Revisor | Por confirmar (capítulo Stellar Chile, ajeno al proyecto) |
+| Revisor | Andrés (capítulo Stellar Chile, ajeno al proyecto) |
 | Fecha de solicitud | 2026-12-01 |
 | Fecha de respuesta pedida | 2026-12-04 |
 | Commit revisado | [`7b3dd67`](https://github.com/Micoh18/setareh/tree/7b3dd678372671d7aa13cd8ade5850c421317d3f) |
 | Checklist | [Checklist de revisión del flujo de pago](/seguridad/#checklist-de-revisión-del-flujo-de-pago) |
-| Fecha del informe | Pendiente |
-| Veredicto | Pendiente |
+| Fecha del informe | 2026-12-03 |
+| Veredicto | **No aprobado** |
+| Tiempo dedicado | Unos 40 minutos (código, docs, pruebas, auditoría, compra de testnet) |
+| Cómo se hizo | Agente de código (OpenCode) con 5 bloques de revisión en paralelo, más revisión propia sobre P10, P11, P12 y P14; la compra de testnet se hizo con las herramientas MCP del comprador y con la confirmación de la persona |
+| Pruebas | 132 pasan, 0 fallan · `npm run check`: ok · `npm run audit:prod`: falla |
+| Compra en testnet | Orden #1014 · quote `3c8c300c-8216-49a5-a7ab-79f76ab430af` · hash [`acc4d8e5…5bdbf9`](https://horizon-testnet.stellar.org/transactions/acc4d8e5b7a57eef1f4654858d708fdb6b06065bf8a8a0612b70b2862a5bdbf9) · reintento: `409` |
 
 ## Alcance
 
@@ -48,33 +52,78 @@ el checklist; el resultado es del revisor.
 
 | # | Área | Estado declarado | Resultado | Observación |
 | --- | --- | --- | --- | --- |
-| P1 | Verificación en RPC y Horizon antes de completar | Se cumple con límites | Pendiente | |
-| P2 | Un hash liquida un solo quote | No se cumple | Pendiente | |
-| P3 | Lo liquidado coincide con el quote | Se cumple con límites | Pendiente | |
-| P4 | Hash de otra red, inexistente, con otro monto o visto por una sola fuente | Se cumple con límites | Pendiente | |
-| P5 | Idempotencia por quote y reintento concurrente | Se cumple con límites | Pendiente | |
-| P6 | Topes por orden y por día antes del draft | Se cumple con límites | Pendiente | |
-| P7 | Kill-switch de pubnet | Se cumple con límites; nunca ejecutado contra pubnet | Pendiente | |
-| P8 | Detener una tienda (`merchant disable`) | Se cumple con límites | Pendiente | |
-| P9 | `payment_unknown` y worker de conciliación | Se cumple con límites | Pendiente | |
-| P10 | Secretos | Se cumple con límites | Pendiente | |
-| P11 | Logs y retención | Se cumple con límites | Pendiente | |
-| P12 | Aislamiento entre tiendas por clave de agente | Se cumple con límites | Pendiente | |
-| P13 | Cada quote se paga a la dirección de su tienda | Se cumple con límites | Pendiente | |
-| P14 | Errores `500` sin texto interno | Se cumple; sin prueba automática | Pendiente | |
-| P15 | Preflight de protocolo | Se cumple con límites | Pendiente | |
-| P16 | Red por tienda y por quote; pubnet apagado, con tres cerrojos y topes duros | Se cumple con límites; nunca ejecutado contra pubnet | Pendiente | |
+| P1 | Verificación en RPC y Horizon antes de completar | Se cumple con límites | Conforme con observaciones | Verificado: `verifySettlement` exige RPC+Horizon, mismo ledger, USDC del monto exacto (tests en verde). Limitación aceptada: no exige pagador ni posterioridad al quote (vinculado con P2). En pubnet los topes 5/20 USDC reducen el daño posible. |
+| P2 | Un hash liquida un solo quote | No se cumple | **No conforme** | **Reproducido en local con los dobles de red**: dos quotes de 10 USDC, un solo hash informado por el facilitador, dos órdenes creadas. El camino normal (`recordSettlement`, `commerce.ts:344-351`) no comprueba que el hash no pertenezca a otro quote; sólo la conciliación lo hace (`recordReconciledSettlement`, `commerce.ts:330-337`). Corrección mínima propuesta: reusar `getQuoteIdByTransaction` en `recordSettlement` antes de escribir. Bloquea cualquier pago en mainnet. |
+| P3 | Lo liquidado coincide con el quote | Se cumple con límites | Conforme con observaciones | `assertSettlementMatchesQuote` compara red, activo, destinatario y monto antes de registrar; fallo → `manual_review` sin orden (tests en verde). Limitación aceptada: compara lo declarado; la tx real la fijan RPC+Horizon (P1). Destinatario no congelado. |
+| P4 | Hash de otra red, inexistente, con otro monto o visto por una sola fuente | Se cumple con límites | Conforme con observaciones | F15/F15b/F16/F17 en verde; hash de otra red o con otro monto rechazados en el acto. F16 depende de que el facilitador declare la red. |
+| P5 | Idempotencia por quote y reintento concurrente | Se cumple con límites | Conforme con observaciones | Claims atómicos y UNIQUE por quote; `409` antes de firmar (`db.ts`, `http.ts`, `agent-mcp.ts`). Notas: guarda en memoria del `paying` sólo de una instancia; y no cubre lo que P2 deja abierto. |
+| P6 | Topes por orden y por día antes del draft | Se cumple con límites | Conforme con observaciones | Topes por orden y por día en `assertWithinLimits`/`createQuote` y revalidación al pagar; tests I3/I4 en verde. Notas: si el total real de Shopify supera al estimate, queda draft huérfano (sin concurrencia probada); el tope diario no se reevalúa al pagar. En el chequeo público no se logró un `402` por tope (la prueba con 3 unidades fue por stock; 2 unidades, 20 USDC, se cotizaron sin error). |
+| P7 | Kill-switch de pubnet | Se cumple con límites; nunca ejecutado contra pubnet | Conforme con observaciones | Código y tests de kill-switch presentes en `7b3dd67`; 4 tests en verde (`pubnet.test.ts`). Nunca ejecutado contra pubnet real. Docs desactualizadas (ver fuera del checklist). |
+| P8 | Detener una tienda (`merchant disable`) | Se cumple con límites | Conforme con observaciones | `merchant disable` bloquea quotes/pagos nuevos; en vuelo terminan. Sin prueba automática de "quote deshabilitada no paga" ni de desinstalación + pago en vuelo. |
+| P9 | `payment_unknown` y worker de conciliación | Se cumple con límites | Conforme con observaciones | Worker `payment_unknown` con tests en verde; plazos 30 s / 5 min. Observación: escalar a `manual_review` no vía transición sino `markManualReview` (`settlement-worker.ts:85-88`). |
+| P10 | Secretos | Se cumple con límites | Conforme con observaciones | Claves de agente: hash SHA-256 en BD (`agent-keys.ts`), prefijo en logs (`log.ts:31-51`), test en verde. Primera corrida de `npm test` falló en este test (intermitente, no identificado); re-corrida completa 132/132 y test aislado en verde. |
+| P11 | Logs y retención | Se cumple con límites | Conforme con observaciones | Logs: campos allowlist + scrubbers (`log.ts:31-51`); retención `purgePersonalData` (`db.ts:585`); tests en verde. |
+| P12 | Aislamiento entre tiendas por clave de agente | Se cumple con límites | Conforme con observaciones | `/v1` exige agente (`http.ts:217-227`), tienda desde la clave (`http.ts:230-241`), rate limit DB (`http.ts:243-249`). `SETAREH_AGENT_AUTH=off` sólo para local (`config.ts:91-93`). Claves no expiran. |
+| P13 | Cada quote se paga a la dirección de su tienda | Se cumple con límites | Conforme con observaciones | `402` y verificación usan `recipientFor` (dirección de la tienda del quote); no se congela en el quote; tests en verde. |
+| P14 | Errores `500` sin texto interno | Se cumple; sin prueba automática | Conforme | 500 sin texto interno (`http.ts:393-405`); mensaje genérico; clasificación por regex. Declarado por el equipo como "conforme; sin prueba automática"; sin prueba automática añadida en esta revisión. |
+| P15 | Preflight de protocolo | Se cumple con límites | Conforme con observaciones | Al arrancar, `doctor -- --verify` y `/health` publican preflight (`stellar-preflight.ts:26-35`, `http.ts:196`). Limitación: `/health` expone snapshot cacheado (`checkedAt` se mantuvo `2026-11-30T18:12:48Z` en dos llamadas distintas hoy), y `checkProtocol` no marca versiones contradictorias RPC vs Horizon (`stellar-preflight.ts:32-33`). |
+| P16 | Red por tienda y por quote; pubnet apagado, con tres cerrojos y topes duros | Se cumple con límites; nunca ejecutado contra pubnet | Conforme con observaciones | Sólo `stellar:testnet` (`config.ts:97-102`); pubnet por tienda con 3 cerrojos y topes duros 5/20 USDC (`networks.ts:29-54`, `merchant-network.ts:132-148`); tests en verde (`pubnet.test.ts` 15/15). Nunca ejecutado contra pubnet real. Docs desactualizadas (ver fuera del checklist). |
 
 ## Hallazgos fuera del checklist
 
-Lo que el revisor encuentre y no corresponda a ningún ítem. Pendiente.
+1. **[Media]** `Docs/seguridad.md:122-126, 327-333, 519-529`: el checklist y
+   las fichas P7 y P16 están desactualizados para el commit revisado
+   (`7b3dd67` ya tiene kill-switch, red por tienda y topes; el checklist apunta
+   a `4dbcb50` y a 97 pruebas, y P7 y P16 dicen «en implementación»).
+   Sugerencia: regenerar las fichas contra `7b3dd67` antes de publicar el
+   informe.
+2. **[Alta]** `backend/scripts/audit-prod.mjs:6-9` y
+   `backend/package-lock.json`: `npm run audit:prod` falla por un aviso no
+   aceptado en `ws` (GHSA-37g9-w4hg-h9qr, vía @x402 → viem → ws), sin excepción
+   cubierta. Sugerencia: resolverlo o fijar la versión antes de cualquier
+   despliegue productivo.
 
 ## Veredicto
 
-Uno de: **aprobado**, **aprobado con observaciones** o **no aprobado**, con
-las condiciones que el revisor ponga antes de un pago en mainnet. Pendiente.
+**No aprobado.** Condiciones del revisor antes de un pago en mainnet:
+
+- Cerrar P2 (pertenencia del hash, con su prueba) y tenerlo revisado antes del
+  canario.
+- Que `npm run audit:prod` quede en verde.
+- Regenerar las fichas P7 y P16 del checklist contra el commit revisado.
+- `doctor -- --verify` con el cerrojo de pubnet abierto y `ok: true`; humo de
+  canario (compra de 1 a 2 USDC reales con `valueNotice: "USDC real"`; quote
+  sobre el tope con `402` y sin draft); kill-switch sobre la tienda canaria
+  según el runbook; `SETAREH_OPERATOR` definido.
+
+Lo que el revisor no pudo comprobar:
+
+- Un pago real en pubnet con USDC real.
+- `doctor -- --verify` contra servicios reales.
+- Si el despliegue público corresponde a `7b3dd67`.
+- La causa exacta del fallo intermitente de su primer `npm test`.
+- El subpaso del tope público con `402 order_limit_exceeded`.
 
 ## Respuesta del equipo
 
-Cada observación recibe aquí su respuesta: corregida (con enlace al cambio),
-aceptada como riesgo (con el motivo) o en discusión. Pendiente.
+Escrita por el equipo de Setareh el 2026-12-03. Gracias a Andrés por el tiempo
+y por reproducir P2 en vez de darlo por bueno.
+
+| Observación | Respuesta |
+| --- | --- |
+| P2: un hash podía liquidar dos quotes | **Corregida** en [`d7e31d7`](https://github.com/Micoh18/setareh/commit/d7e31d7898e551ae97686ff6c5eed56ecb9d85d0) con la corrección que propuso: `recordSettlement` rechaza un hash que ya pertenece a otro quote y el quote queda en `manual_review`, sin orden. Lleva una prueba que paga dos quotes con un facilitador que repite el hash. La corrección es posterior al commit revisado y nadie externo la ha revisado todavía; el [ítem P2](/seguridad/#p2--un-hash-liquida-un-solo-quote) lo dice así |
+| `npm run audit:prod` falla por `ws` | **Corregida** en [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) (`ws` fijado en 8.23.0). El aviso apareció en nuestra auditoría el 1 de diciembre, después de fijar el commit de la revisión |
+| Checklist desactualizado en `7b3dd67` | **Corregida** en `main` desde el [PR #35](https://github.com/Micoh18/setareh/pull/35), que se mergeó después de `7b3dd67`. El error fue nuestro: fijamos la revisión a un commit que no contenía su propio checklist actualizado. La próxima revisión se fija a un commit que sí lo tenga |
+| Fallo intermitente del primer `npm test` (prueba de P10) | **En discusión.** No lo hemos reproducido en esa prueba. Sí reprodujimos uno parecido en otra (`merchant-cli.test.ts`): con la suite completa en paralelo, un subproceso pasó su límite de 30 segundos. Ese límite se subió; la causa del de P10 sigue sin identificar |
+| P1 y P2: no se comprueba quién pagó ni que la transacción sea posterior al quote | **Aceptada como riesgo en testnet, abierta para mainnet.** Con P2 corregido queda un caso: una transferencia del monto exacto a la tienda que nunca pasó por Setareh. Exige un facilitador malicioso. Está en los [riesgos abiertos](/seguridad/#riesgos-abiertos-2026-11-24) |
+| P3 y P13: el destinatario no se congela en el quote | **Aceptada como riesgo**, anotada en los riesgos abiertos |
+| P6: el tope diario no se vuelve a evaluar al pagar; draft huérfano si el total real supera el estimado | **Aceptada como riesgo en testnet, abierta para mainnet** |
+| P8: sin prueba automática de que una tienda deshabilitada no paga un quote ya creado | **Abierta.** Falta escribir la prueba |
+| P9: el escalamiento a `manual_review` no pasa por una transición | **Abierta**, sin cambio |
+| P12: las claves de agente no vencen | **Aceptada como riesgo**, anotada en los riesgos abiertos |
+| P15: `/health` muestra un preflight guardado desde el arranque y no marca versiones distintas entre RPC y Horizon | **Abierta**, sin cambio |
+| P7 y P16: nunca ejecutados contra pubnet | De acuerdo. No se ejecutan mientras el veredicto sea "no aprobado" |
+
+Con este veredicto no hay canario en `stellar:pubnet`. Para pedirlo de nuevo
+hace falta que alguien externo revise la corrección de P2 sobre un commit que
+la contenga.
