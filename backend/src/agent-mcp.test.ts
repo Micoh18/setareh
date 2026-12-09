@@ -44,6 +44,8 @@ test("the buyer-side MCP exposes the evaluator tools, relays the request id and 
     assert.match(instructions, /06-reintento\.json/, "the evidence file names live in the server, not in the person's message");
     assert.match(instructions, /\.\/evidencia/, "evidence goes to the folder the person works in, not to a clone of the repository");
     assert.doesNotMatch(instructions, /backend\/|git rev-parse/);
+    assert.match(instructions, /pudo haber pasado igual/, "a dropped payment is explained as possibly charged, not as a failure");
+    assert.match(instructions, /sourceAccount no es la wallet/, "the facilitator account in Horizon is explained");
     assert.equal(client.getServerVersion()?.version, agentVersion(), "the version reported is the published package's");
     assert.match(tools.find((tool) => tool.name === "pay_and_place_order")?.description ?? "", /pagar otra vez/);
 
