@@ -119,7 +119,8 @@ npx -y setareh-agent@0.3.2 init
 y nunca se imprime), valida la clave de agente contra el servicio, fondea la
 cuenta con Friendbot, crea la trustline a USDC, cambia XLM de prueba por USDC
 en el DEX de testnet (o, si no hay ruta, muestra la dirección para el faucet
-de Circle y espera) y registra el servidor en Claude Code a nivel de usuario.
+de Circle y espera) y registra el servidor en Claude Code a nivel de usuario, con la ruta
+absoluta de Node y del paquete (sin depender del `PATH` al arrancar).
 Es idempotente: una segunda corrida reutiliza la wallet y deja un solo
 registro. `check` corre el mismo chequeo que la herramienta `check_setup`, con
 código de salida distinto de cero si algo falla. Para otro cliente MCP por
