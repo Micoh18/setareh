@@ -50,6 +50,15 @@ export function runningFromPackage() {
 }
 
 /**
+ * Absolute path of the installed CLI (`dist/agent-cli.js`) when running from the npm package, so
+ * Claude Code can start the server with `node <path>` instead of looking up `npx` on the PATH.
+ * Undefined in a clone of the repository, where the source is TypeScript.
+ */
+export function agentEntryPoint() {
+  return runningFromPackage() ? resolve(here, "agent-cli.js") : undefined;
+}
+
+/**
  * The command a person types, pinned to this exact version. On Windows it says `npx.cmd`: in
  * PowerShell a bare `npx` runs npx.ps1, which the default script policy blocks.
  */

@@ -7,7 +7,7 @@ import { Keypair, Networks } from "@stellar/stellar-sdk";
 import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
 import dotenv from "dotenv";
 import { agentVersion } from "./agent-package.js";
-import { formatReport, mcpRegistration, prepareEnvFile, registerWithClaude, runInit, upsertEnvText, USDC_TESTNET, type ClaudeCli, type InitDeps, type TestnetLedger } from "./agent-setup.js";
+import { formatReport, mcpRegistration, nativeClaudePath, prepareEnvFile, registerWithClaude, runInit, upsertEnvText, USDC_TESTNET, type ClaudeCli, type InitDeps, type TestnetLedger } from "./agent-setup.js";
 import { agentEnvPath, DEFAULT_API_URL } from "./agent-wallet.js";
 
 const AGENT_KEY = `sak_0a1b2c3d_${"k".repeat(43)}`;
@@ -141,6 +141,22 @@ test("the Claude Code registration is pinned to this version, at user scope, wit
   assert.deepEqual(windows.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env", "--", "cmd", "/c", "npx", "-y", "setareh-agent@9.9.9", "mcp"]);
   assert.match(windows.display, /"SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env"/, "a path with spaces is shown ready to paste");
   assert.equal(mcpRegistration().args.includes(`setareh-agent@${agentVersion()}`), true, "the default version is the package's own");
+});
+
+test("from the installed package Claude Code starts the server with absolute node and script paths, no npx or PATH", () => {
+  const launch = { node: "C:\\Program Files\\nodejs\\node.exe", script: "C:\\Users\\Ana Pérez\\AppData\\Local\\npm-cache\\_npx\\abc\\node_modules\\setareh-agent\\dist\\agent-cli.js" };
+  const windows = mcpRegistration({ platform: "win32", version: "9.9.9", launch });
+  assert.deepEqual(windows.args, ["mcp", "add", "--scope", "user", "setareh", "--", launch.node, launch.script, "mcp"]);
+  assert.equal(windows.args.includes("npx") || windows.args.includes("cmd"), false);
+  assert.match(windows.display, /"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Ana Pérez\\/, "paths with spaces are quoted for the shell");
+  const withEnv = mcpRegistration({ platform: "darwin", launch: { node: "/usr/local/bin/node", script: "/tmp/agent-cli.js" }, envFile: "/tmp/agent.env" });
+  assert.deepEqual(withEnv.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=/tmp/agent.env", "--", "/usr/local/bin/node", "/tmp/agent-cli.js", "mcp"]);
+  assert.deepEqual(mcpRegistration({ platform: "linux", version: "1.0.0", launch: null }).args.slice(-4), ["npx", "-y", "setareh-agent@1.0.0", "mcp"], "without a package, the pinned npx form");
+});
+
+test("the native Claude Code path is the installer's .local/bin folder", () => {
+  assert.equal(nativeClaudePath("win32", "C:\\Users\\ana"), join("C:\\Users\\ana", ".local", "bin", "claude.exe"));
+  assert.equal(nativeClaudePath("darwin", "/Users/ana"), join("/Users/ana", ".local", "bin", "claude"));
 });
 
 test("registering twice leaves exactly one server, and a missing claude is reported, not thrown", () => {
