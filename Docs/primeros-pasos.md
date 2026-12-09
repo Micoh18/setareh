@@ -11,7 +11,7 @@ Esta página es para quien opera el servicio. Para **comprar** como agente no
 necesitas instalarlo: con Node.js 22 o superior basta con
 
 ```sh
-npx -y setareh-agent@0.3.2 init
+npx -y setareh-agent@0.3.3 init
 ```
 
 que crea la wallet testnet local, guarda la clave de agente y registra el

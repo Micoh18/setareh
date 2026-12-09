@@ -20,7 +20,7 @@ Fija siempre la versión. En Windows, desde PowerShell, escribe `npx.cmd` en
 vez de `npx`.
 
 ```sh
-npx -y setareh-agent@0.3.2 init
+npx -y setareh-agent@0.3.3 init
 ```
 
 Prepara la máquina y se puede repetir sin riesgo: una segunda corrida usa la
@@ -43,7 +43,7 @@ misma wallet y deja un solo registro.
 6. Termina con el mismo chequeo que `check`.
 
 ```sh
-npx -y setareh-agent@0.3.2 check
+npx -y setareh-agent@0.3.3 check
 ```
 
 Revisa Node, el archivo de configuración, el servicio, la clave de agente y
@@ -51,7 +51,7 @@ la wallet (cuenta, XLM, trustline y USDC). No firma ni paga nada. Sale con
 código distinto de cero si algo falta; `--json` entrega el informe crudo.
 
 ```sh
-npx -y setareh-agent@0.3.2 mcp
+npx -y setareh-agent@0.3.3 mcp
 ```
 
 El servidor MCP por `stdio`, con siete herramientas: `check_setup`,

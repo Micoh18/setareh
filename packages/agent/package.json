@@ -1,6 +1,6 @@
 {
   "name": "setareh-agent",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Agente comprador de Setareh para Claude Code: wallet Stellar testnet local, pagos x402 en USDC y servidor MCP.",
   "license": "MIT",
   "type": "module",
