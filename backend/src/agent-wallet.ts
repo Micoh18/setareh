@@ -181,7 +181,9 @@ export function describePayOutcome(outcome: "refused_locally" | "refused_network
         ? "Setareh rechazó este cobro antes de que la wallet firmara nada: no se movió USDC ni se creó otra orden. Si el quote ya estaba pagado, ese rechazo es exactamente lo esperado y la orden original sigue intacta."
         : "Setareh no aceptó la solicitud antes de que la wallet firmara nada: no se movió USDC ni se creó ninguna orden.";
     case "failed_after_payment_attempt":
-      return "La wallet firmó el pago pero Setareh no confirmó la orden. No pidas otro quote: consulta el estado con el mismo quoteId para saber si el cobro ocurrió.";
+      return httpStatus === 0
+        ? "La wallet firmó el pago, pero la conexión con Setareh se cortó antes de recibir respuesta. El cobro pudo haber ocurrido igual. No pagues de nuevo ni pidas otro quote: consulta el estado con el mismo quoteId; si se cobró, la orden aparece ahí."
+        : "La wallet firmó el pago pero Setareh no confirmó la orden. No pidas otro quote: consulta el estado con el mismo quoteId para saber si el cobro ocurrió.";
   }
 }
 
@@ -218,7 +220,15 @@ export async function payQuote(input: { apiUrl: string; quoteId: string; secret:
     schemes: [{ network: allowed, client: new ExactStellarScheme(signer, input.rpcUrl ? { url: input.rpcUrl } : undefined) }],
     spendControls: { maxAmountPerPayment: `$${input.maxUsdc}` },
   });
-  const response = await wrapFetchWithPayment(fetchImpl, client)(endpoint, request);
+  let response: Response;
+  try {
+    response = await wrapFetchWithPayment(fetchImpl, client)(endpoint, request);
+  } catch (error) {
+    // The signed request may have reached Setareh and settled even though no answer came back
+    // (a dropped connection reads as "fetch failed"). Say so in the outcome, not as a bare throw,
+    // so the agent checks the order status instead of quoting again.
+    return { outcome: "failed_after_payment_attempt", httpStatus: 0, message: error instanceof Error ? error.message : String(error), meaning: describePayOutcome("failed_after_payment_attempt", 0) };
+  }
   if (!response.ok) return { outcome: "failed_after_payment_attempt", httpStatus: response.status, message: await response.text(), meaning: describePayOutcome("failed_after_payment_attempt", response.status) };
   if (response.status === 202) return { outcome: "pending_verification", httpStatus: response.status, order: await response.json(), meaning: describePayOutcome("pending_verification", response.status) };
   return { outcome: "created", httpStatus: response.status, order: await response.json() };

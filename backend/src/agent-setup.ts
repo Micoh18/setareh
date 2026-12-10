@@ -1,9 +1,10 @@
 import dotenv from "dotenv";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
-import { AGENT_PACKAGE_NAME, agentVersion, npxCommand } from "./agent-package.js";
+import { AGENT_PACKAGE_NAME, agentEntryPoint, agentVersion, npxCommand } from "./agent-package.js";
 import { AGENT_KEY_PATTERN, checkSetup, DEFAULT_API_URL, HORIZON_TESTNET_URL, redactSecret, usdcBalance, type AgentEnv, type SetupReport } from "./agent-wallet.js";
 
 /**
@@ -169,31 +170,75 @@ function quoteForDisplay(arg: string) {
   return /[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg;
 }
 
+/** How Claude Code starts the server without the PATH: this Node binary running the installed CLI. */
+export type DirectLaunch = { node: string; script: string };
+
+function defaultLaunch(): DirectLaunch | undefined {
+  const script = agentEntryPoint();
+  return script ? { node: process.execPath, script } : undefined;
+}
+
 /**
- * The `claude mcp add` arguments, pinned to this version and at user scope so the agent is
- * available from any folder. Native Windows needs `cmd /c` in front of npx to start it.
+ * The `claude mcp add` arguments, at user scope so the agent is available from any folder.
+ *
+ * From the installed package the server starts as `<absolute node> <absolute dist/agent-cli.js> mcp`:
+ * no `cmd`, `npx` or PATH lookup when Claude Code launches it (in the December repetitions that
+ * lookup failed on Windows machines), and no network round trip on every start. The npx form,
+ * pinned to this version (`cmd /c` on native Windows), stays for a clone of the repository and
+ * as the fallback shown to type by hand.
  */
-export function mcpRegistration(options: { envFile?: string; platform?: NodeJS.Platform; version?: string } = {}): McpRegistration {
+export function mcpRegistration(options: { envFile?: string; platform?: NodeJS.Platform; version?: string; launch?: DirectLaunch | null } = {}): McpRegistration {
   const platform = options.platform ?? process.platform;
-  const launcher = platform === "win32" ? ["cmd", "/c", "npx"] : ["npx"];
+  const launch = options.launch === undefined ? defaultLaunch() : options.launch ?? undefined;
   const env = options.envFile ? ["-e", `SETAREH_AGENT_ENV_FILE=${options.envFile}`] : [];
-  const args = ["mcp", "add", "--scope", "user", MCP_SERVER_NAME, ...env, "--", ...launcher, "-y", `${AGENT_PACKAGE_NAME}@${options.version ?? agentVersion()}`, "mcp"];
+  const command = launch
+    ? [launch.node, launch.script, "mcp"]
+    : [...(platform === "win32" ? ["cmd", "/c", "npx"] : ["npx"]), "-y", `${AGENT_PACKAGE_NAME}@${options.version ?? agentVersion()}`, "mcp"];
+  const args = ["mcp", "add", "--scope", "user", MCP_SERVER_NAME, ...env, "--", ...command];
   return { args, display: ["claude", ...args].map(quoteForDisplay).join(" ") };
 }
 
-export type ClaudeCli = { available(): boolean; run(args: string[]): { ok: boolean; output: string } };
+/** Where Claude Code's native installer puts the binary; on Windows that folder is often missing from PATH. */
+export function nativeClaudePath(platform: NodeJS.Platform = process.platform, home = homedir()) {
+  return platform === "win32" ? join(home, ".local", "bin", "claude.exe") : join(home, ".local", "bin", "claude");
+}
 
-/** Runs the real `claude` binary. On Windows it may be a .cmd shim, which only starts through a shell. */
-export function systemClaude(): ClaudeCli {
+export type ClaudeCli = {
+  available(): boolean;
+  run(args: string[]): { ok: boolean; output: string };
+  /** Set when `claude` was only found at the native installer's path, not on the PATH. */
+  outsidePath?(): string | undefined;
+};
+
+/**
+ * Runs the real `claude` binary. On Windows it may be a .cmd shim, which only starts through a
+ * shell. If the PATH has no `claude`, it falls back to the native installer's folder and runs the
+ * binary there by absolute path, so `init` can still register the server.
+ */
+export function systemClaude(options: { nativePath?: string } = {}): ClaudeCli {
   const shell = process.platform === "win32";
-  const run = (args: string[]) => {
+  const onPath = (args: string[]) => {
     // Through a shell the command goes as one quoted string: Node deprecates passing args alongside shell.
     const result = shell
       ? spawnSync(["claude", ...args].map(quoteForDisplay).join(" "), { encoding: "utf8", shell, timeout: 60_000 })
       : spawnSync("claude", args, { encoding: "utf8", timeout: 60_000 });
     return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
   };
-  return { available: () => run(["--version"]).ok, run };
+  const native = options.nativePath ?? nativeClaudePath();
+  const direct = (args: string[]) => {
+    const result = spawnSync(native, args, { encoding: "utf8", timeout: 60_000 });
+    return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
+  };
+  let resolved: "path" | "native" | "none" | undefined;
+  const resolve = () => {
+    resolved ??= onPath(["--version"]).ok ? "path" : existsSync(native) && direct(["--version"]).ok ? "native" : "none";
+    return resolved;
+  };
+  return {
+    available: () => resolve() !== "none",
+    run: (args) => (resolve() === "native" ? direct(args) : onPath(args)),
+    outsidePath: () => (resolve() === "native" ? native : undefined),
+  };
 }
 
 /** Replaces any earlier user-scope registration, so a second run (or a newer version) leaves exactly one. */
@@ -361,8 +406,14 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
     out("Registrando el agente en Claude Code…");
     const outcome = registerWithClaude(deps.claude, registration);
     registered = outcome.registered;
-    if (outcome.registered) out(`  Listo: Claude Code usará ${AGENT_PACKAGE_NAME}@${agentVersion()} desde cualquier carpeta.`);
-    else {
+    if (outcome.registered) {
+      out(`  Listo: Claude Code usará ${AGENT_PACKAGE_NAME}@${agentVersion()} desde cualquier carpeta.`);
+      const native = deps.claude.outsidePath?.();
+      if (native) {
+        out(`  Aviso: Claude Code está instalado en ${native}, pero esta terminal no lo encuentra al escribir claude.`);
+        out("  Cierra esta terminal y abre una nueva. Si claude sigue sin reconocerse, ábrelo con la ruta completa de arriba.");
+      }
+    } else {
       out(outcome.reason === "missing" ? "  No encontré Claude Code (el comando claude) en este computador. Instálalo y luego corre:" : `  Claude Code no aceptó el registro (${outcome.output}). Puedes intentarlo a mano:`);
       out(`  ${registration.display}`);
     }

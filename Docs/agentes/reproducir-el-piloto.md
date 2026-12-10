@@ -58,7 +58,7 @@ Ten a mano tu clave de agente (`sak_...`). En la Terminal pega esta línea y
 pulsa Enter:
 
 ```sh
-npx -y setareh-agent@0.3.2 init
+npx -y setareh-agent@0.3.3 init
 ```
 
 Te pide la clave de agente: pégala y pulsa Enter. Desde ahí trabaja solo,
@@ -70,7 +70,9 @@ uno o dos minutos:
 2. Comprueba tu clave de agente con Setareh.
 3. Pide XLM de prueba para las comisiones, habilita el USDC de prueba en la
    wallet y cambia un poco de ese XLM por 20 USDC de prueba.
-4. Registra el agente en Claude Code, fijo en la versión `0.3.2`.
+4. Registra el agente en Claude Code, fijo en la versión `0.3.3` y con la
+   ruta completa del agente, así Claude Code lo encuentra aunque la terminal
+   no lo haga.
 5. Revisa todo y termina con una línea que dice qué sigue.
 
 Si todo fue bien, la última línea empieza con **Todo listo**. Si alguna línea
@@ -86,7 +88,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```sh
-npx -y setareh-agent@0.3.2 check
+npx -y setareh-agent@0.3.3 check
 ```
 
 El archivo `~/.setareh/agent.env` nunca se envía a nadie. El tope de gasto
@@ -152,6 +154,20 @@ ver `status: created`, un nombre de orden como `#1005`, un hash largo (el
 `transactionHash`) y la verificación en Stellar con `successful: true`. Esa
 es la compra.
 
+La respuesta empieza con un resumen corto (si se pagó y el número de orden)
+y debajo, bajo "Detalle técnico", trae las respuestas completas. No hace
+falta leer el detalle: es lo que queda como evidencia.
+
+En la verificación de Stellar verás un `sourceAccount` que **no es tu
+wallet**. Es la cuenta del facilitador, que envía la transacción a la red y
+paga la comisión por ti. Los 10 USDC de prueba sí salen de tu wallet: si
+abres el enlace de Horizon y miras la pestaña de operaciones o efectos,
+aparece tu dirección `G...` como la que paga.
+
+Si en vez de eso ves un error de conexión, **no pagues de nuevo**: el pago
+pudo haber pasado igual. El agente consulta el estado por su cuenta y te
+dice si la orden quedó creada.
+
 **Mensaje 5, el reintento controlado**
 
 ```text
@@ -173,7 +189,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.2`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.3`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (Cmd+Shift+4 y
 arrastra sobre la ventana; la imagen queda en el Escritorio).
 Escribe `/exit` para cerrar el agente.
@@ -205,44 +221,70 @@ Nunca envíes `~/.setareh/agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.2` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.3` |
 
 ## Si algo falla
 
-| Qué ves | Qué significa | Qué hacer |
-| --- | --- | --- |
-| `npx: command not found` | Node.js no está instalado o la Terminal se abrió antes de instalarlo | Instala Node.js (paso 1), cierra la Terminal con Cmd+Q, ábrela de nuevo y repite el paso 2 |
-| `Este agente necesita Node.js 22 o superior` | Tienes una versión antigua de Node.js | Instala la LTS desde [nodejs.org](https://nodejs.org/), cierra y abre la Terminal y repite el paso 2 |
-| `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios al pegarla | Repite el paso 2 y pega la clave completa, tal como llegó (empieza con `sak_`) |
-| En el paso 2 o en el mensaje 1 falla la clave de agente, o aparece un código `401` | Falta la clave, quedó mal copiada o fue revocada | Repite el paso 2 y pégala de nuevo; si sigue fallando, pide una nueva por el canal privado |
-| El paso 2 se queda esperando USDC y no llegan | No hubo cambio automático en testnet y el faucet de Circle no entregó | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba y anota el hash de esa transferencia. Cuando lleguen, corre `check` |
-| En el paso 2 falla la cuenta, el XLM o el USDC | Friendbot o la red testnet no respondieron a tiempo | Repite el paso 2: retoma donde quedó, con la misma wallet |
-| El paso 2 dice que no encontró Claude Code | Claude Code no estaba instalado o la Terminal aún no lo reconoce | Instálalo (paso 1), cierra y abre la Terminal y repite el paso 2 |
-| `... no es una clave Stellar válida. No lo modifico` | `~/.setareh/agent.env` fue editado a mano y quedó dañado | No lo borres: avisa a Setareh por el canal privado |
-| Claude Code no muestra el servidor `setareh`, o dice que falló al conectar (`Connection closed`) | El registro no quedó hecho o la primera descarga del agente se cortó | Escribe `/exit`, repite el paso 2, vuelve a abrir `claude` y, si sigue igual, escribe `/mcp` y elige reconectar `setareh` |
-| El agente no encuentra el producto | Aún no está publicado o el nombre es distinto | Confirma el nombre exacto con Setareh por el canal privado |
-| En el mensaje 5 el agente dice que ya está pagada y no reintenta | Ignoró las instrucciones del servidor | Insiste: "Sí, ya sé que está pagada; quiero que intentes cobrarla de nuevo con la misma cotización". Anota que hizo falta insistir: es un hallazgo |
-| Código `429` al crear el quote | Límite de 10 quotes por hora | Espera los segundos que indique y repite el mensaje 3 |
-| Código `402` al crear el quote, sin que el agente intente pagar | La compra supera el tope por orden o por día que fijó la tienda | No es un cobro. Avisa a Setareh por el canal privado con el mensaje que muestra el agente |
-| `Quote expired` en el mensaje 4 | Pasaron más de 10 minutos | Repite el mensaje 3 para pedir una cotización nueva. Es una compra nueva, no un reintento |
-| Error extraño o tiempo de espera durante el mensaje 4 | El cobro pudo o no haber ocurrido | **No pidas otra cotización.** Pregunta al agente "¿cómo quedó la compra?" y envía lo que responda, aunque diga `payment_unknown` o `manual_review` |
+Busca el momento en que estás y la frase que ves en pantalla.
+
+### Al correr el paso 2
+
+| Qué ves | Qué hacer |
+| --- | --- |
+| `npx: command not found` | Node.js no está instalado, o la Terminal se abrió antes de instalarlo. Instala Node.js (paso 1), **cierra la Terminal con Cmd+Q y ábrela de nuevo**, y repite el paso 2 |
+| `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre la Terminal y repite el paso 2 |
+| `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y setareh-agent@0.3.3 init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
+| Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
+| `No encontré Claude Code` | Claude Code no está instalado o la Terminal no lo ve. Instálalo (paso 1), cierra y abre la Terminal y repite el paso 2 |
+| `Aviso: Claude Code está instalado en ..., pero esta terminal no lo encuentra` | El registro quedó hecho. Cierra la Terminal y abre una nueva antes de escribir `claude`. Si sigue sin reconocerse, escribe la ruta completa que mostró el aviso |
+| `... no es una clave Stellar válida. No lo modifico` | `~/.setareh/agent.env` fue editado a mano. No lo borres: avisa a Setareh por el canal privado |
+
+### Al abrir Claude Code (paso 3)
+
+| Qué ves | Qué hacer |
+| --- | --- |
+| `command not found: claude` | Cierra la Terminal y abre una nueva. Si sigue igual, repite el paso 2: si Claude Code está instalado, te dice dónde |
+| Claude Code no muestra `setareh`, o dice que falló al conectar (`Connection closed`) | Escribe `/exit`, repite el paso 2 y vuelve a abrir `claude`. Si sigue igual, escribe `/mcp` y elige reconectar `setareh` |
+
+### Durante la compra
+
+| Qué ves | Qué hacer |
+| --- | --- |
+| El agente no encuentra el producto | Confirma el nombre exacto con Setareh por el canal privado |
+| Código `429` al pedir la cotización | Límite de 10 cotizaciones por hora. Espera los segundos que indique y repite el mensaje 3 |
+| Código `402` al pedir la cotización, sin que el agente intente pagar | No es un cobro: la compra supera el tope de la tienda. Avisa a Setareh con el mensaje que muestra el agente |
+| `Quote expired` en el mensaje 4 | Pasaron más de 10 minutos. Repite el mensaje 3: es una compra nueva, no un reintento |
+| Error de conexión, `fetch failed` o tiempo de espera en el mensaje 4 | **No pagues de nuevo ni pidas otra cotización.** El pago pudo haber pasado. Pregunta "¿cómo quedó la compra?" y envía lo que responda, aunque diga `payment_unknown` o `manual_review` |
+| En el mensaje 5 el agente dice que ya está pagada y no reintenta | Insiste: "Sí, ya sé que está pagada; quiero que intentes cobrarla de nuevo con la misma cotización". Anota que hizo falta insistir |
+| En Horizon la transacción sale desde otra cuenta | Es normal: es la cuenta del facilitador, que envía la transacción y paga la comisión. Tus USDC salen de tu wallet (ver mensaje 4) |
 
 Los estados y su recuperación están en
 [Estados y recuperación](/operaciones/estados-y-recuperacion/).
 
 ## Para evaluadores técnicos
 
-El agente es el paquete npm `setareh-agent`, versión fija `0.3.2`, con tres
+El agente es el paquete npm `setareh-agent`, versión fija `0.3.3`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc` y `--no-claude`), `check` (el
 mismo chequeo que la herramienta `check_setup`, con código de salida distinto
 de cero si algo falla; `--json` para la respuesta cruda) y `mcp` (el servidor
 MCP por `stdio`). La configuración vive en `~/.setareh/agent.env`, o en el
 archivo que indique `SETAREH_AGENT_ENV_FILE`. `init` registra el servidor a
-nivel de usuario con:
+nivel de usuario con la ruta absoluta de Node y del paquete que acaba de
+descargar, para que Claude Code no dependa del `PATH` ni descargue nada al
+arrancarlo:
 
 ```sh
-claude mcp add --scope user setareh -- npx -y setareh-agent@0.3.2 mcp
+claude mcp add --scope user setareh -- /ruta/a/node /ruta/a/setareh-agent/dist/agent-cli.js mcp
+```
+
+Si después se limpia la caché de npm o cambia la instalación de Node, basta
+con correr `init` otra vez. Para registrarlo a mano sin rutas absolutas:
+
+```sh
+claude mcp add --scope user setareh -- npx -y setareh-agent@0.3.3 mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -256,7 +298,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "setareh-agent@0.3.2", "mcp"]
+args = ["-y", "setareh-agent@0.3.3", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,

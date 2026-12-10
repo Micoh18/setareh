@@ -111,7 +111,7 @@ devuelve la clave secreta al agente.
 Se distribuye como el paquete npm `setareh-agent`, con versión fija:
 
 ```sh
-npx -y setareh-agent@0.3.2 init
+npx -y setareh-agent@0.3.3 init
 ```
 
 `init` genera la wallet testnet en la máquina (la clave secreta queda en
@@ -119,7 +119,8 @@ npx -y setareh-agent@0.3.2 init
 y nunca se imprime), valida la clave de agente contra el servicio, fondea la
 cuenta con Friendbot, crea la trustline a USDC, cambia XLM de prueba por USDC
 en el DEX de testnet (o, si no hay ruta, muestra la dirección para el faucet
-de Circle y espera) y registra el servidor en Claude Code a nivel de usuario.
+de Circle y espera) y registra el servidor en Claude Code a nivel de usuario, con la ruta
+absoluta de Node y del paquete (sin depender del `PATH` al arrancar).
 Es idempotente: una segunda corrida reutiliza la wallet y deja un solo
 registro. `check` corre el mismo chequeo que la herramienta `check_setup`, con
 código de salida distinto de cero si algo falla. Para otro cliente MCP por
@@ -128,11 +129,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "setareh-agent@0.3.2", "mcp"]
+args = ["-y", "setareh-agent@0.3.3", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"setareh-agent@0.3.2", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"setareh-agent@0.3.3", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 
