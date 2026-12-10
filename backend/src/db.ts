@@ -508,6 +508,12 @@ export class SetarehDatabase {
     return attempt;
   }
 
+  /** Who signed the payment of a quote, as read from the signed authorization when it was submitted; undefined if it could not be read. */
+  getSignedPayer(quoteId: string): string | undefined {
+    const row = this.db.prepare("SELECT payer FROM payment_attempt WHERE quote_id = ? AND payer IS NOT NULL ORDER BY created_at ASC, rowid ASC LIMIT 1").get(quoteId) as { payer: string } | undefined;
+    return row?.payer;
+  }
+
   getLatestPaymentAttempt(quoteId: string): PaymentAttemptRecord | undefined {
     const row = this.db.prepare("SELECT * FROM payment_attempt WHERE quote_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(quoteId) as Record<string, unknown> | undefined;
     if (!row) return undefined;

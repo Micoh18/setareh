@@ -216,6 +216,41 @@ test("F17: a hash whose transfer carries another amount is contradicted by both 
   } finally { await run.close(); }
 });
 
+test("P1: a transfer of the right amount to the store that someone else paid is not this quote's payment", async () => {
+  const hash = "e1".repeat(32);
+  // Same asset, same store, same amount, on the network; but paid by another account, not by who signed.
+  const run = await harness(settledResponse(hash), [{ ...onChain(hash), from: Keypair.random().publicKey() }]);
+  try {
+    assert.equal(run.database.getSignedPayer(run.quote.id), undefined, "nothing is signed before paying");
+    assert.equal((await run.pay()).status, 409);
+    assert.equal(run.database.getSignedPayer(run.quote.id), buyer.publicKey(), "the payer comes from the signed authorization");
+    const status = await run.status();
+    assert.equal(status.status, "manual_review");
+    assert.equal(status.payment?.verification?.verdict, "disagree");
+    assert.equal(run.shopify.calls.completeDraftOrder, 0);
+  } finally { await run.close(); }
+});
+
+test("P1: a transfer that closed before the quote existed is not this quote's payment", async () => {
+  const hash = "e2".repeat(32);
+  // The buyer's own earlier payment to the same store, for the same amount, presented again.
+  const run = await harness(settledResponse(hash), [{ ...onChain(hash), closedAt: new Date(Date.now() - 60 * minute) }]);
+  try {
+    assert.equal((await run.pay()).status, 409);
+    const status = await run.status();
+    assert.equal(status.status, "manual_review");
+    assert.equal(status.payment?.verification?.verdict, "disagree");
+    assert.equal(run.shopify.calls.completeDraftOrder, 0);
+  } finally { await run.close(); }
+
+  // Within the clock tolerance it is still accepted: the server clock and the ledger close time are not the same clock.
+  const near = await harness(settledResponse(hash), [{ ...onChain(hash), closedAt: new Date(Date.now() - 30_000) }]);
+  try {
+    assert.equal((await near.pay()).status, 200);
+    assert.equal((await near.status()).status, "created");
+  } finally { await near.close(); }
+});
+
 test("the happy path verifies on both readers inside the request and creates the order", async () => {
   const hash = "f9".repeat(32);
   const run = await harness(settledResponse(hash), [onChain(hash)]);

@@ -161,10 +161,21 @@ export class CommerceService {
     return readers;
   }
 
-  /** What the network must show for a quote to count as paid: the USDC of the quote's own network. */
-  expectedSettlement(quote: Pick<QuoteRecord, "totalUsdc" | "merchantId" | "network">): ExpectedSettlement {
+  /**
+   * What the network must show for a quote to count as paid: the USDC of the quote's own network, to its
+   * store, for its exact amount. With a full quote record it also demands that the transfer closed after
+   * the quote existed and came from whoever signed the payment (review, P1): without those two, a transfer
+   * of the same amount to the same store that never went through Setareh could be presented as this payment.
+   * The payer is only known when the signed authorization could be read; if not, that one check is skipped.
+   */
+  expectedSettlement(quote: Pick<QuoteRecord, "totalUsdc" | "merchantId" | "network"> & Partial<Pick<QuoteRecord, "id" | "createdAt">>): ExpectedSettlement {
     const network = asNetwork(quote.network);
-    return { asset: usdcAddressFor(network), payTo: this.recipientFor(quote), amount: usdcUnits(quote.totalUsdc), network };
+    const createdAt = quote.createdAt ? new Date(quote.createdAt) : undefined;
+    return {
+      asset: usdcAddressFor(network), payTo: this.recipientFor(quote), amount: usdcUnits(quote.totalUsdc), network,
+      ...(createdAt && !Number.isNaN(createdAt.getTime()) ? { notBefore: createdAt } : {}),
+      ...(quote.id ? { payer: this.db.getSignedPayer(quote.id) } : {}),
+    };
   }
 
   /**
