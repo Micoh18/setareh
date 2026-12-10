@@ -25,6 +25,11 @@ export type QuoteRecord = {
   shopifyDraftOrderId: string;
   idempotencyKey: string;
   createdAt: string;
+  /**
+   * The store's payout address when the quote was priced (review, P3 and P13). The 402 challenge, the
+   * verification and the worker use this one; null for quotes older than the column.
+   */
+  payTo?: string | null;
 };
 
 export type OrderRecord = {
@@ -199,6 +204,10 @@ export class SetarehDatabase {
     if (!quoteColumns.some((column) => column.name === "network")) {
       // D4: a quote keeps the network it was priced on. Every quote before this column was a testnet quote.
       this.db.exec("ALTER TABLE quote ADD COLUMN network TEXT NOT NULL DEFAULT 'stellar:testnet'");
+    }
+    if (!quoteColumns.some((column) => column.name === "pay_to")) {
+      // A quote keeps the payout address it was priced with. Older quotes have none and use their store's current one.
+      this.db.exec("ALTER TABLE quote ADD COLUMN pay_to TEXT");
     }
     if (!quoteColumns.some((column) => column.name === "agent_key_id")) {
       this.db.exec("ALTER TABLE quote ADD COLUMN agent_key_id TEXT");
@@ -414,9 +423,9 @@ export class SetarehDatabase {
 
   createQuote(input: Omit<QuoteRecord, "createdAt" | "fxSource" | "network"> & { fxSource?: string; network?: string }): QuoteRecord {
     const quote: QuoteRecord = { ...input, network: input.network ?? "stellar:testnet", fxSource: input.fxSource ?? "configured_demo_rate", createdAt: now() };
-    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt);
+    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at, pay_to)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt, quote.payTo ?? null);
     this.recordTransition(quote.id, null, quote.status);
     return quote;
   }
@@ -681,6 +690,7 @@ export class SetarehDatabase {
     return {
       id: String(row.id), merchantId: String(row.merchant_id), agentKeyId: row.agent_key_id === null || row.agent_key_id === undefined ? null : String(row.agent_key_id), network: String(row.network ?? "stellar:testnet"), status: row.status as QuoteStatus,
       currencyShopify: String(row.currency_shopify), totalShopify: String(row.total_shopify), currencyPayment: String(row.currency_payment), totalUsdc: String(row.total_usdc), fxRate: String(row.fx_rate), fxSource: String(row.fx_source), expiresAt: String(row.expires_at), shippingAddressJson: String(row.shipping_address_json), lineItemsJson: String(row.line_items_json), email: String(row.email), shopifyDraftOrderId: String(row.shopify_draft_order_id), idempotencyKey: String(row.idempotency_key), createdAt: String(row.created_at),
+      payTo: row.pay_to === null || row.pay_to === undefined ? null : String(row.pay_to),
     };
   }
 

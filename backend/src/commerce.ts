@@ -117,9 +117,12 @@ export class CommerceService {
     return this.directory.clientFor(this.merchant(merchantId));
   }
 
-  /** The payout address a quote's payment must reach: its own store's. */
-  recipientFor(quote: Pick<QuoteRecord, "merchantId">): string {
-    return this.merchant(quote.merchantId).stellarRecipient;
+  /**
+   * The payout address a quote's payment must reach: the one its store had when the quote was priced.
+   * Quotes older than that record use their store's current address.
+   */
+  recipientFor(quote: Pick<QuoteRecord, "merchantId"> & Partial<Pick<QuoteRecord, "payTo">>): string {
+    return quote.payTo || this.merchant(quote.merchantId).stellarRecipient;
   }
 
   /**
@@ -293,7 +296,7 @@ export class CommerceService {
       }
       throw error;
     }
-    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
+    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, payTo: current.stellarRecipient, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
     return this.presentQuote(quote, draft.name);
   }
 
@@ -306,6 +309,12 @@ export class CommerceService {
     if (quote.status !== "payment_required") throw new Error("Quote has already been submitted for payment and cannot be charged again.");
     this.assertQuoteNetworkOpen(quote);
     const merchant = this.sellingMerchant(quote.merchantId);
+    // The owner changed where the store is paid after this quote was priced: an unpaid quote is not paid to
+    // the old address (it may have been replaced for a reason) nor silently moved to the new one.
+    if (quote.payTo && quote.payTo !== merchant.stellarRecipient) {
+      log("warn", "quote.recipient_changed", { quoteId: quote.id, merchantId: merchant.id });
+      throw new CommerceError("quote_recipient_changed", "This store changed its payout address after this quote was created. Nothing was charged; create a new quote.", 409);
+    }
     const { maxOrderUsdc, maxDayUsdc } = effectiveCaps(merchant);
     if (Number(quote.totalUsdc) > maxOrderUsdc) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrderUsdc} USDC per order.`, 402, { limitUsdc: maxOrderUsdc, requestedUsdc: Number(quote.totalUsdc), network: quote.network });
     // The daily cap is evaluated again at payment (review, P6): it may have been lowered since the quote was

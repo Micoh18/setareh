@@ -267,6 +267,29 @@ test("P6: the daily cap is checked again at payment, and a quote refused on Shop
   } finally { await taxed.close(); }
 });
 
+test("P3/P13: a quote keeps the payout address it was priced with; if the store changes it, the unpaid quote is refused", async () => {
+  const run = await harness();
+  try {
+    const { quoteId } = (await (await run.quote(run.keyA)).json()) as { quoteId: string };
+    assert.equal(run.challengeOf(await run.unpaid(run.keyA, quoteId)).accepts[0]?.payTo, run.addressA);
+    assert.equal(run.database.getQuote(quoteId)?.payTo, run.addressA, "frozen in the quote");
+
+    const moved = Keypair.random().publicKey();
+    run.database.completeMerchantSetup({ shopDomain: SHOP_A, name: "Tienda A", stellarRecipient: moved, maxOrderUsdc: 20, maxDayUsdc: 30 });
+    assert.equal(run.service.recipientFor(run.database.getQuote(quoteId)!), run.addressA, "everything about this quote still means the address it was priced with");
+
+    const refused = await run.unpaid(run.keyA, quoteId);
+    assert.equal(refused.status, 409);
+    assert.equal(await errorCode(refused), "quote_recipient_changed");
+    assert.equal(refused.headers.get("payment-required"), null, "no challenge to either address");
+    assert.equal(run.settle.calls, 0);
+
+    const fresh = (await (await run.quote(run.keyA)).json()) as { quoteId: string; payment: { payTo: string } };
+    assert.equal(fresh.payment.payTo, moved, "a new quote is priced with the new address");
+    assert.equal(run.challengeOf(await run.unpaid(run.keyA, fresh.quoteId)).accepts[0]?.payTo, moved);
+  } finally { await run.close(); }
+});
+
 test("I6: two simultaneous payments of the same quote settle once; the other gets 409", async () => {
   const run = await harness({ settleDelayMs: 150 });
   try {
