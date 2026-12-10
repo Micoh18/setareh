@@ -268,8 +268,20 @@ export class CommerceService {
     // Checked again on Shopify's own total (taxes, discounts) and, with no await in between, recorded:
     // two quotes created at once cannot both fit under the same remaining daily amount.
     // The quote keeps the network its store has at this instant; a later change of network never moves it.
-    const current = this.sellingMerchant(merchant.id);
-    this.assertWithinLimits(current, totalUsdc);
+    let current: MerchantRecord;
+    try {
+      current = this.sellingMerchant(merchant.id);
+      this.assertWithinLimits(current, totalUsdc);
+    } catch (error) {
+      // Shopify's total (taxes, discounts) pushed the quote over a cap after the draft existed: the refusal
+      // must not leave that draft behind in the store (review, P6). Best effort; the refusal stands either way.
+      try {
+        await shopify.deleteDraftOrder(draft.id);
+      } catch (cleanup) {
+        log("warn", "quote.draft_cleanup_failed", { merchantId: merchant.id, reason: (cleanup instanceof Error ? cleanup.message : "delete failed").slice(0, 200) });
+      }
+      throw error;
+    }
     const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
     return this.presentQuote(quote, draft.name);
   }
@@ -283,8 +295,14 @@ export class CommerceService {
     if (quote.status !== "payment_required") throw new Error("Quote has already been submitted for payment and cannot be charged again.");
     this.assertQuoteNetworkOpen(quote);
     const merchant = this.sellingMerchant(quote.merchantId);
-    const { maxOrderUsdc } = effectiveCaps(merchant);
+    const { maxOrderUsdc, maxDayUsdc } = effectiveCaps(merchant);
     if (Number(quote.totalUsdc) > maxOrderUsdc) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrderUsdc} USDC per order.`, 402, { limitUsdc: maxOrderUsdc, requestedUsdc: Number(quote.totalUsdc), network: quote.network });
+    // The daily cap is evaluated again at payment (review, P6): it may have been lowered since the quote was
+    // created, and a quote from an earlier UTC day does not count in today's sum until it is added here.
+    const at = new Date();
+    const dayStart = utcDayStart(at);
+    const committed = this.db.committedUsdc(merchant.id, dayStart, at.toISOString(), merchant.network) + (quote.createdAt >= dayStart ? 0 : Number(quote.totalUsdc));
+    if (committed > maxDayUsdc + 1e-9) throw new CommerceError("daily_limit_exceeded", `This order exceeds the store's limit of ${maxDayUsdc} USDC per day (UTC). Nothing was charged.`, 402, { limitUsdc: maxDayUsdc, committedUsdc: Number(committed.toFixed(7)), requestedUsdc: Number(quote.totalUsdc), resetsAt: new Date(new Date(dayStart).getTime() + 24 * 60 * 60_000).toISOString() });
     return quote;
   }
 

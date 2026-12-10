@@ -27,8 +27,8 @@ const PRICE_CLP = 12_000; // 12 USDC at the configured rate
 const supported = { kinds: [{ x402Version: 2, scheme: "exact", network: "stellar:testnet", extra: { areFeesSponsored: true } }], extensions: [], signers: {} };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function storeDouble(domain: string) {
-  const calls = { createDraftOrder: 0, completeDraftOrder: 0 };
+function storeDouble(domain: string, draftSurchargeClp = 0) {
+  const calls = { createDraftOrder: 0, completeDraftOrder: 0, deleteDraftOrder: 0 };
   const variant = { id: VARIANT, title: "Default Title", sku: null, price: String(PRICE_CLP), inventoryQuantity: 50, inventoryPolicy: "DENY", availableForSale: true, product: { id: "gid://shopify/Product/1", title: `Producto de ${domain}`, handle: "producto", status: "ACTIVE" } };
   const client = {
     domain,
@@ -36,16 +36,17 @@ function storeDouble(domain: string) {
     getVariant: async () => variant,
     createDraftOrder: async (input: { items: Array<{ quantity: number }> }) => {
       calls.createDraftOrder += 1;
-      const total = input.items.reduce((sum, item) => sum + item.quantity * PRICE_CLP, 0);
+      const total = input.items.reduce((sum, item) => sum + item.quantity * PRICE_CLP, 0) + draftSurchargeClp;
       return { id: `gid://shopify/DraftOrder/${domain}-${calls.createDraftOrder}`, name: `#D${calls.createDraftOrder}`, invoiceUrl: null, status: "OPEN", totalPrice: total.toFixed(2), currencyCode: "CLP" };
     },
+    deleteDraftOrder: async () => { calls.deleteDraftOrder += 1; },
     completeDraftOrder: async () => { calls.completeDraftOrder += 1; return { id: `gid://shopify/Order/${domain}-${calls.completeDraftOrder}`, name: `#10${calls.completeDraftOrder}` }; },
     attachPaymentEvidence: async () => undefined,
   };
   return { calls, client };
 }
 
-async function harness(options: { settleDelayMs?: number; limitsA?: { maxOrderUsdc: number; maxDayUsdc: number } } = {}) {
+async function harness(options: { settleDelayMs?: number; limitsA?: { maxOrderUsdc: number; maxDayUsdc: number }; draftSurchargeClpA?: number } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "setareh-isolation-"));
   const settle = { calls: 0 };
   const facilitator = createServer(async (request, response) => {
@@ -67,7 +68,7 @@ async function harness(options: { settleDelayMs?: number; limitsA?: { maxOrderUs
   database.registerInstalledMerchant(SHOP_B);
   database.completeMerchantSetup({ shopDomain: SHOP_A, name: "Tienda A", stellarRecipient: addressA, ...(options.limitsA ?? { maxOrderUsdc: 20, maxDayUsdc: 30 }) });
   database.completeMerchantSetup({ shopDomain: SHOP_B, name: "Tienda B", stellarRecipient: addressB, maxOrderUsdc: 20, maxDayUsdc: 100 });
-  const stores = { "tienda-a": storeDouble(SHOP_A), "tienda-b": storeDouble(SHOP_B) };
+  const stores = { "tienda-a": storeDouble(SHOP_A, options.draftSurchargeClpA), "tienda-b": storeDouble(SHOP_B) };
   const config: SetarehConfig = { databasePath: dbPath, merchantName: "unused", stellarNetwork: "stellar:testnet", stellarAsset: "USDC", stellarMerchantAddress: addressA, facilitatorUrl: `http://127.0.0.1:${facilitatorAddress.port}`, maxQuoteUsdc: 30, quoteTtlMinutes: 10, usdcPerClp: 0.001, verification: { attempts: 2, delayMs: 10 } };
   const directoryOfStores = { clientFor: (merchant: { id: string }) => stores[merchant.id as keyof typeof stores].client as any };
   const service = new CommerceService(config, database, directoryOfStores, confirmingChain(addressA, 120_000_000n));
@@ -237,6 +238,33 @@ test("P8: a store disabled after quoting cannot be paid (409), nothing settles a
     run.database.setMerchantStatus("tienda-a", "active");
     assert.equal((await run.unpaid(run.keyA, quoteId)).status, 402, "enabled again, the same quote is payable while it has not expired");
   } finally { await run.close(); }
+});
+
+test("P6: the daily cap is checked again at payment, and a quote refused on Shopify's total leaves no draft", async () => {
+  const run = await harness();
+  try {
+    const { quoteId } = (await (await run.quote(run.keyA)).json()) as { quoteId: string }; // 12 of 30
+    // The owner lowers the daily cap after the quote exists.
+    run.database.setMerchantLimits("tienda-a", { maxOrderUsdc: 20, maxDayUsdc: 10 });
+    const refused = await run.unpaid(run.keyA, quoteId);
+    assert.equal(refused.status, 402);
+    assert.equal(refused.headers.get("payment-required"), null, "a store limit, not an x402 challenge");
+    assert.equal(await errorCode(refused), "daily_limit_exceeded");
+    assert.equal(run.settle.calls, 0);
+    run.database.setMerchantLimits("tienda-a", { maxOrderUsdc: 20, maxDayUsdc: 30 });
+    assert.equal((await run.unpaid(run.keyA, quoteId)).status, 402, "back under the cap");
+    assert.notEqual((await run.unpaid(run.keyA, quoteId)).headers.get("payment-required"), null, "the challenge is issued again");
+  } finally { await run.close(); }
+
+  // Catalog estimate 12 USDC fits the 20 cap; Shopify's own total, 21, does not.
+  const taxed = await harness({ draftSurchargeClpA: 9_000 });
+  try {
+    const over = await taxed.quote(taxed.keyA);
+    assert.equal(over.status, 402);
+    assert.equal(await errorCode(over), "order_limit_exceeded");
+    assert.equal(taxed.stores["tienda-a"].calls.createDraftOrder, 1);
+    assert.equal(taxed.stores["tienda-a"].calls.deleteDraftOrder, 1, "the draft created before the refusal is removed");
+  } finally { await taxed.close(); }
 });
 
 test("I6: two simultaneous payments of the same quote settle once; the other gets 409", async () => {
