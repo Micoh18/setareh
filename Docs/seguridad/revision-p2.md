@@ -54,6 +54,17 @@ Lo llena quien revisa. El equipo no edita esta tabla.
 | Fecha | |
 | Veredicto | Aprobado / Aprobado con observaciones / No aprobado |
 
+## Si quieres mirar más
+
+No es parte de esta revisión, pero el código que está desplegado ya no es el
+del commit de arriba. El 10 de diciembre se corrigieron las observaciones que
+dejaste como aceptables (pagador y fecha de la transferencia, dirección de
+cobro fija en el quote, tope diario al pagar, vencimiento de claves). Están
+listadas con sus pruebas en
+[Cambios posteriores al commit revisado](/seguridad/#cambios-posteriores-al-commit-revisado).
+Si prefieres revisar P2 sobre el `main` actual en vez de `d7cb232`, dilo en
+el resultado y anota el commit.
+
 ## Qué autoriza un veredicto favorable
 
 Sólo el [ensayo en la red principal](/seguridad/revision-d4/#antes-del-primer-pago-en-la-red-principal)

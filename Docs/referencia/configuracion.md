@@ -82,13 +82,16 @@ Una clave de agente identifica a un agente comprador y lo liga a una tienda.
 La emite quien opera Setareh:
 
 ```powershell
-npm.cmd run agent-key -- create --merchant <merchantId> --label "<quién la tiene>"
+npm.cmd run agent-key -- create --merchant <merchantId> --label "<quién la tiene>" [--days <1-366>]
 npm.cmd run agent-key -- list
 npm.cmd run agent-key -- revoke <id o prefijo>
 ```
 
 La clave se muestra una sola vez y se guarda como hash SHA-256: una copia de
-la base de datos no permite usarla. No tiene relación con la wallet: abre la
+la base de datos no permite usarla. Vence a los 90 días salvo que se indique
+otro plazo con `--days`; una clave vencida responde `401`, igual que una
+revocada, y `list` muestra `expiresAt` y `expired`. Las claves emitidas antes
+del 10 de diciembre de 2026 no tienen vencimiento. No tiene relación con la wallet: abre la
 API, no firma pagos.
 
 ## Setareh y quotes

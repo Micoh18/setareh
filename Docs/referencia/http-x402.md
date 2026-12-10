@@ -151,6 +151,8 @@ decisión de confianza y debe revisarse antes de cualquier uso fuera del demo.
 | `402` con cabecera `PAYMENT-REQUIRED` | Desafío x402 de `pay-and-place`. |
 | `404` | Merchant, quote, variante u orden no existe. |
 | `409` | Quote vencido, ya pagado o no pagable, un pago del mismo quote en curso (`payment_in_progress`), stock no disponible, tienda que no acepta compras (`merchant_not_enabled`), tienda en una red que esta instancia no tiene abierta (`network_not_available`), o quote de una red que su tienda ya no acepta (`quote_network_disabled`, tras el kill-switch: no trae requisitos de pago y no se cobró nada; pide un quote nuevo). |
+| `409` `quote_recipient_changed` | La tienda cambió su dirección de cobro después de crearse el quote. No se cobró nada; hay que pedir un quote nuevo. |
+| `402` `daily_limit_exceeded` al pagar | El tope diario se evalúa otra vez al pagar: puede haberse bajado después de cotizar. No es un desafío de pago. |
 | `429` | Límite de quotes por clave o por tienda, o demasiados intentos sin clave válida. Trae `Retry-After`. |
 | `500` | Error inesperado; no reintentes un pago a ciegas. Consulta estado y concilia. |
 

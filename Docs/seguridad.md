@@ -148,7 +148,7 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
 | P5 | Idempotencia por quote, incluido el reintento concurrente | Se cumple con límites |
 | P6 | Topes por orden y por día antes de crear el draft | Se cumple con límites |
 | P7 | Kill-switch de pubnet | Se cumple con límites; nunca ejecutado contra pubnet |
-| P8 | Detener una tienda (`merchant disable`) | Se cumple con límites; sin prueba de la parte de pago |
+| P8 | Detener una tienda (`merchant disable`) | Se cumple con límites; sin prueba de la parte de pago en el commit revisado |
 | P9 | `payment_unknown` y worker de conciliación (F14) | Se cumple con límites |
 | P10 | Secretos: cuáles hay, dónde viven, cuáles nunca toca el servicio | Se cumple con límites |
 | P11 | Logs redactados y retención de datos personales | Se cumple con límites |
@@ -157,6 +157,24 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
 | P14 | Errores `500` sin texto interno | Se cumple; sin prueba automática |
 | P15 | Preflight de protocolo | Se cumple con límites |
 | P16 | Red por tienda y por quote; pubnet apagado, con tres cerrojos y topes duros | Se cumple con límites; nunca ejecutado contra pubnet |
+
+### Cambios posteriores al commit revisado
+
+Las fichas de abajo describen el commit revisado, `7b3dd67`, y se dejan como
+estaban para que el informe se pueda leer contra lo que el revisor vio. Lo que
+cambió después está aquí. **Nada de esta tabla ha pasado por una revisión
+externa**, salvo que la fila lo diga.
+
+| Ítem | Qué cambió | Prueba (`backend/src`) | Qué sigue sin cubrir |
+| --- | --- | --- | --- |
+| P1 | La verificación exige además que la transferencia venga de quien firmó el pago y que haya cerrado después de crearse el quote (con 120 s de tolerancia de reloj). 2026-12-10 | `settlement-worker.test.ts`: las dos "P1: …". Corrido también contra los dos pagos reales de testnet del 8 de diciembre: se verifican; con otro pagador o con un quote posterior, las dos fuentes los rechazan | Si el pagador no se puede leer de la autorización firmada, esa comprobación se omite. Un facilitador que suplantara a la vez RPC y Horizon sigue fuera de alcance |
+| P2 | Un hash que ya liquidó un quote no liquida otro. 2026-12-03 | `payment-safety.test.ts`: "a transaction hash that already settled one quote cannot settle a second one" | Pendiente de la [segunda revisión](/seguridad/revision-p2/) |
+| P3 y P13 | El quote guarda la dirección de cobro con que se cotizó; el `402`, la verificación y el worker usan esa. Si la tienda cambia su dirección, el quote sin pagar se rechaza con `409` `quote_recipient_changed`. 2026-12-10 | `isolation.test.ts`: "P3/P13: …" | Los quotes anteriores al cambio no tienen dirección guardada y usan la actual de su tienda |
+| P6 | El tope diario se vuelve a evaluar al pagar. Un quote rechazado porque el total de Shopify supera un tope ya no deja su borrador en la tienda. 2026-12-10 | `isolation.test.ts`: "P6: …" | El borrado del borrador es de mejor esfuerzo: si Shopify falla al borrarlo, queda y se registra en el log |
+| P8 | Prueba de que un quote sin pagar de una tienda detenida no se puede pagar. 2026-12-10 | `isolation.test.ts`: "P8: …" | Sin prueba de que un pago en vuelo termina |
+| P9 | El worker pasa a `manual_review` con una transición condicionada, no con una escritura directa: un quote que cambió de estado mientras tanto no se pisa. 2026-12-10 | Las pruebas F14b y F15 siguen en verde | Sin prueba propia de la carrera |
+| P12 | Las claves de agente nuevas vencen a los 90 días (`--days`, de 1 a 366). Una clave vencida responde `401` como una revocada. 2026-12-10 | `isolation.test.ts`: "P12: …" | Las claves emitidas antes no tienen vencimiento hasta que se reemplacen |
+| P15 | El chequeo de protocolo se repite cada 10 minutos y marca `consistent: false` cuando RPC y Horizon informan versiones distintas; `doctor` lo advierte. 2026-12-10 | `settlement-worker.test.ts`: "protocol preflight …" | Entre dos chequeos pueden pasar hasta 10 minutos |
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 
@@ -659,6 +677,14 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
    por una revisión externa.
 9. El destinatario de un quote no se congela al cotizar (P3 del checklist).
    Añadido el 2026-11-30.
+
+Cambios del 2026-12-10, ninguno revisado todavía por alguien externo: el
+riesgo 9 queda cerrado (el quote guarda su dirección de cobro). Del riesgo 8
+queda cerrado lo que faltaba (pagador y posterioridad al quote), con un
+límite: si el pagador no se puede leer de la autorización firmada, esa
+comprobación se omite. Del riesgo 6, las claves nuevas vencen a los 90 días;
+siguen repartiéndose a mano y las anteriores no vencen. Detalle en
+[Cambios posteriores al commit revisado](#cambios-posteriores-al-commit-revisado).
 
 Cerrado el 2026-11-24 (entregable D2): el riesgo 3 de la lista del 2026-11-20,
 "rate limit en memoria y sin autenticación de agentes". Los riesgos 4, 5 y 6
