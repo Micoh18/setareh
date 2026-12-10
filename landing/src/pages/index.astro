@@ -6,6 +6,10 @@ import Icon from '../components/Icon.astro';
 import Glyph from '../components/Glyph.astro';
 
 const docs = 'https://docs.setareh.site';
+// A purchase from the December pilot (order #1015), public on Stellar testnet.
+const pilotTx = 'faf37f3f2dfbbc72872b64a14471c2f9b953db7aea6294689a9e48e4c4f70738';
+const pilotTxUrl = `https://horizon-testnet.stellar.org/transactions/${pilotTx}`;
+const pilotTxShort = 'tx faf37f…f70738';
 
 const pillars = [
   { icon: 'quote-fijado', title: 'Quote fijado', text: 'Productos, despacho y vencimiento quedan congelados antes de pagar.' },
@@ -14,20 +18,20 @@ const pillars = [
 ] as const;
 
 const frames = [
-  ['Fotograma 01', 'Quote fijado', 'quote · 3 ítems · vence 15:00'],
+  ['Fotograma 01', 'Quote fijado', 'quote · 1 ítem · vence en 10 min'],
   ['Fotograma 02', 'La persona confirma', 'userConfirmed: true'],
-  ['Fotograma 03', 'USDC liquidado', 'tx ff6177…f65001'],
-  ['Fotograma 04', 'Una sola orden Shopify', 'orden #1042 · máx. 1 por quote'],
+  ['Fotograma 03', 'USDC liquidado', pilotTxShort],
+  ['Fotograma 04', 'Una sola orden Shopify', 'orden #1015 · máx. 1 por quote'],
 ];
 
 const paths = [
   {
     img: '/img/camino-terminal.jpg',
     alt: 'Persona escribiendo en un terminal de computadora antiguo, en semitono',
-    badge: 'Integrar',
-    title: 'Integrar un agente',
-    text: 'Configura el backend, conecta el runtime MCP y crea tu primer quote.',
-    link: ['Primeros pasos', `${docs}/primeros-pasos/`],
+    badge: 'Probar',
+    title: 'Probar una compra',
+    text: 'Instala el agente comprador con un comando y haz una compra de prueba en testnet.',
+    link: ['Reproducir el piloto', `${docs}/agentes/reproducir-el-piloto/`],
   },
   {
     img: '/img/camino-operador.jpg',
@@ -40,10 +44,10 @@ const paths = [
   {
     img: '/img/camino-mostrador.jpg',
     alt: 'Mostrador de una tienda con una caja registradora antigua, en semitono',
-    badge: 'Operar',
-    title: 'Operar con seguridad',
-    text: 'Estados, recuperación, límites y modelo de amenazas antes de abrir un comercio.',
-    link: ['Seguridad y límites', `${docs}/seguridad/`],
+    badge: 'Vender',
+    title: 'Conectar una tienda',
+    text: 'Instala la app en Shopify y elige tu dirección de cobro y tus topes. Sin contraseñas ni claves.',
+    link: ['Conectar un comercio Shopify', `${docs}/comercios/shopify/`],
   },
 ];
 
@@ -76,7 +80,7 @@ const faq = [
   },
   {
     q: '¿Usa dinero real?',
-    a: 'No. Setareh opera sólo en Stellar testnet con USDC de prueba. No hay mainnet, custodia de wallets ni dinero real.',
+    a: 'No. El piloto opera en Stellar testnet con USDC de prueba, sin valor. El código para la red principal existe detrás de un interruptor que hoy está cerrado, con topes de 5 USDC por orden y 20 por día. Setareh no custodia wallets.',
   },
   {
     q: '¿Qué plataformas de comercio soporta?',
@@ -96,11 +100,11 @@ const faq = [
   },
   {
     q: '¿Tiene auditoría externa?',
-    a: 'No. El modelo de amenazas, los límites y la evidencia están publicados, pero no hay auditoría externa ni un piloto con un comercio tercero demostrado todavía.',
+    a: `No hay auditoría formal. Una revisión externa del flujo de pago (diciembre de 2026) no lo aprobó; su informe y la respuesta a cada observación están <a href="${docs}/seguridad/revision-d4/">publicados</a>. El piloto tiene dos tiendas Shopify reales, y dos personas ajenas al proyecto instalaron el agente y compraron desde su propio computador en menos de 10 minutos, con USDC de testnet.`,
   },
   {
     q: '¿Cómo empiezo?',
-    a: `Sigue <a href="${docs}/primeros-pasos/">Primeros pasos</a>: instala el backend, configura una tienda Shopify de desarrollo y una wallet testnet, y ejecuta tu primera compra.`,
+    a: `Para probar una compra, sigue <a href="${docs}/agentes/reproducir-el-piloto/">Reproducir el piloto</a>: un comando instala el agente comprador con una wallet de prueba. Para conectar una tienda, lee <a href="${docs}/comercios/shopify/">Conectar un comercio Shopify</a>. Para operar tu propia instancia, <a href="${docs}/primeros-pasos/">Primeros pasos</a>.`,
   },
 ];
 ---
@@ -112,7 +116,7 @@ const faq = [
       <p class="st-eyebrow">Stellar testnet · entorno de referencia</p>
       <h1 class="st-display">Comercio verificable para agentes</h1>
       <p class="lead">Consulta catálogo, fija un quote, liquida USDC testnet y crea una orden Shopify verificable.</p>
-      <a href={`${docs}/primeros-pasos/`} class="st-button st-button--on-brand">Empezar <Glyph name="arrow-right" /></a>
+      <a href={`${docs}/agentes/reproducir-el-piloto/`} class="st-button st-button--on-brand">Probar una compra <Glyph name="arrow-right" /></a>
     </div>
     <img class="hero-image" src="/img/hero-consola.jpg" width="1200" height="633" alt="Operador de espaldas frente a una consola de control antigua, en semitono terracota" fetchpriority="high" />
   </section>
@@ -149,16 +153,16 @@ const faq = [
       <div class="product st-card">
         <div class="receipt-panel">
           <div class="receipt" aria-label="Ejemplo de quote fijado">
-            <div class="row"><b>Quote Q-2041</b><span class="st-badge">Fijado</span></div>
-            <p class="st-muted">micohstore · vence 15:00</p>
+            <div class="row"><b>Quote #D22</b><span class="st-badge">Fijado</span></div>
+            <p class="st-muted">Tienda piloto · vence en 10 min</p>
             <hr />
-            <div class="row"><span>Tortuga de cerámica × 1</span><b>18,00 USDC</b></div>
-            <div class="row"><span>Despacho estándar</span><b>4,50 USDC</b></div>
+            <div class="row"><span>Souvenirs Aves Coloridas × 1</span><b>10,00 USDC</b></div>
+            <div class="row"><span>Despacho</span><b>0,00 USDC</b></div>
             <hr />
-            <div class="row"><b>Total</b><b>22,50 USDC</b></div>
+            <div class="row"><b>Total</b><b>10,00 USDC de testnet</b></div>
             <div class="confirm">
               <Icon name="sello" />
-              <span>Confirmado por la persona<br /><span class="st-muted">tx ff6177…f65001</span></span>
+              <span>Confirmado por la persona<br /><span class="st-muted">{pilotTxShort}</span></span>
             </div>
           </div>
         </div>
@@ -177,7 +181,7 @@ const faq = [
               </div>
             ))
           }
-          <p class="pending"><Glyph name="info" size={16} /> Hash público colgado: pendiente</p>
+          <p class="pending"><Glyph name="info" size={16} /> Compra del piloto, 8 dic 2026 · <a href={pilotTxUrl}>ver la transacción en Stellar testnet</a></p>
         </div>
       </div>
     </div>
@@ -236,7 +240,7 @@ const faq = [
     <p class="word" aria-hidden="true">Verificable</p>
     <div class="tx">
       <div class="top"><span>Liquidación de referencia</span><span class="ok"><Glyph name="check" size={14} /> Confirmada</span></div>
-      <p class="hash">tx ff6177…f65001</p>
+      <p class="hash"><a href={pilotTxUrl}>{pilotTxShort}</a></p>
       <p class="st-muted">Stellar testnet · USDC · x402</p>
     </div>
   </section>
@@ -312,8 +316,8 @@ const faq = [
 
   <section class="section section--sand">
     <div class="wrap cta">
-      <h2 class="st-display">Integra tu primer agente en testnet</h2>
-      <a href={`${docs}/primeros-pasos/`} class="st-button st-button--primary">Empezar <Glyph name="arrow-right" /></a>
+      <h2 class="st-display">Haz tu primera compra de prueba en testnet</h2>
+      <a href={`${docs}/agentes/reproducir-el-piloto/`} class="st-button st-button--primary">Probar una compra <Glyph name="arrow-right" /></a>
     </div>
   </section>
 

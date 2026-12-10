@@ -781,3 +781,11 @@ p {
     transition: none;
   }
 }
+
+/* Links to the public transaction keep the colour of the text around them. */
+.tx .hash a,
+.pending a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
