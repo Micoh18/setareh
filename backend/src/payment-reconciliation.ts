@@ -15,7 +15,7 @@ export type ReconciliationVerdict =
 
 export type ReconciliationInput = {
   /** Only the amount is read: the network and asset come in `asset`, from the quote's own network. */
-  quote: Pick<QuoteRecord, "totalUsdc">;
+  quote: Pick<QuoteRecord, "totalUsdc"> & Partial<Pick<QuoteRecord, "createdAt">>;
   attempt: PaymentAttemptRecord;
   asset: string;
   payTo: string;
@@ -36,7 +36,9 @@ export async function reconcileUnknownPayment(server: SettlementRpc, input: Reco
   const amount = usdcUnits(quote.totalUsdc);
   if (attempt.amount !== null && BigInt(attempt.amount) !== amount) return { verdict: "needs_operator", reason: "The signed authorization amount differs from the quote." };
   if (attempt.payTo !== null && attempt.payTo !== input.payTo) return { verdict: "needs_operator", reason: "The signed authorization pays a different account." };
-  const expected: ExpectedSettlement = { asset: input.asset, payTo: input.payTo, amount, payer: attempt.payer ?? undefined };
+  // A transfer that closed before the quote existed is never this quote's payment (review, P1).
+  const quotedAt = new Date(quote.createdAt ?? Number.NaN);
+  const expected: ExpectedSettlement = { asset: input.asset, payTo: input.payTo, amount, payer: attempt.payer ?? undefined, ...(Number.isNaN(quotedAt.getTime()) ? {} : { notBefore: quotedAt }) };
 
   const hash = input.operatorTransaction ?? attempt.facilitatorTransaction ?? undefined;
   if (hash) {
@@ -57,8 +59,13 @@ export async function reconcileUnknownPayment(server: SettlementRpc, input: Reco
   const expiration = attempt.signatureExpirationLedger;
   const toLedger = expiration === null ? health.latestLedger : Math.min(expiration, health.latestLedger);
 
-  const candidates = (await searchTransfers(server, { ...expected, payer: expected.payer }, fromLedger, toLedger))
+  const unclaimed = (await searchTransfers(server, { ...expected, payer: expected.payer }, fromLedger, toLedger))
     .filter((candidate) => !input.claimedElsewhere(candidate.transactionHash));
+  // The search window opens a few minutes before the attempt, and events carry no close time. Each candidate
+  // goes through the same lookup as a named hash, so a transfer that closed before the quote existed is not
+  // taken for its payment (it would only be contradicted later by verification, with the wrong hash recorded).
+  const candidates: typeof unclaimed = [];
+  for (const candidate of unclaimed) if ((await lookupTransaction(server, candidate.transactionHash, expected)).found) candidates.push(candidate);
   if (candidates.length === 1) return { verdict: "paid", ...candidates[0], source: "event_search" };
   if (candidates.length > 1) return { verdict: "ambiguous", candidates };
 

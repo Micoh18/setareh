@@ -48,7 +48,22 @@ export function describeSignedTransfer(paymentPayload: unknown, network: Stellar
 }
 
 /** `asset` is the USDC contract of `network` (testnet when absent); Horizon needs the network to map code and issuer to it. */
-export type ExpectedSettlement = { asset: string; payTo: string; amount: bigint; payer?: string; network?: StellarNetwork };
+export type ExpectedSettlement = {
+  asset: string; payTo: string; amount: bigint; payer?: string; network?: StellarNetwork;
+  /**
+   * The quote's creation time. A transaction closed before it cannot be the payment of that quote, however
+   * well its amount and recipient fit: it is an earlier transfer being presented again (review, P1).
+   */
+  notBefore?: Date;
+};
+
+/** Slack between this server's clock and the ledger close time before "earlier than the quote" is believed. */
+export const NOT_BEFORE_TOLERANCE_MS = 120_000;
+
+/** True when a transaction's close time is known and falls before the quote existed. */
+export function closedBeforeQuote(closedAtMs: number, expected: ExpectedSettlement) {
+  return expected.notBefore !== undefined && Number.isFinite(closedAtMs) && closedAtMs < expected.notBefore.getTime() - NOT_BEFORE_TOLERANCE_MS;
+}
 
 export type SettlementLookup =
   | { found: true; transactionHash: string; ledger: number }
@@ -79,6 +94,8 @@ export async function lookupTransaction(server: SettlementRpc, hash: string, exp
   const result = await server.getTransaction(hash);
   if (result.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return { found: false, reason: "not_found" };
   if (result.status === rpc.Api.GetTransactionStatus.FAILED) return { found: false, reason: "transaction_failed" };
+  // RPC reports the ledger close time in seconds.
+  if (closedBeforeQuote(Number((result as { createdAt?: number | string }).createdAt) * 1000, expected)) return { found: false, reason: "mismatch" };
   const paid = result.events.contractEventsXdr.flat().some((event) => {
     if (!event.contractId || event.body.type !== "v0") return false;
     if (Address.contract(event.contractId.toXdrObject()).toString() !== expected.asset) return false;

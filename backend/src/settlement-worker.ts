@@ -82,8 +82,10 @@ async function reconcileUnknown(deps: SettlementWorkerDeps, quote: { quoteId: st
   const { db, commerce, options } = deps;
   const full = db.getQuote(quote.quoteId);
   const attempt = db.getLatestPaymentAttempt(quote.quoteId);
+  // A conditional transition, not a plain status write: if the quote left this status while the worker
+  // was reading the network (an operator reconciled it, the order got created), it is not pulled back.
   const escalate = (reason: string) => {
-    db.markManualReview(quote.quoteId);
+    if (!db.transitionQuote(quote.quoteId, quote.status, "manual_review")) return;
     record({ quoteId: quote.quoteId, from: quote.status, to: "manual_review", action: `escalated:${reason}` });
   };
   if (!full || !attempt || attempt.outcome !== "unknown") return escalate("no_unknown_attempt");
@@ -111,7 +113,7 @@ async function reconcileUnknown(deps: SettlementWorkerDeps, quote: { quoteId: st
 async function verifyAndPlace(deps: SettlementWorkerDeps, quote: { quoteId: string; status: QuoteStatus; since: string }, now: Date, record: (action: TickAction) => void) {
   const { db, commerce, options } = deps;
   const payment = db.getPayment(quote.quoteId);
-  if (!payment) { db.markManualReview(quote.quoteId); return record({ quoteId: quote.quoteId, from: quote.status, to: "manual_review", action: "escalated:settled_without_payment" }); }
+  if (!payment) { if (db.transitionQuote(quote.quoteId, quote.status, "manual_review")) record({ quoteId: quote.quoteId, from: quote.status, to: "manual_review", action: "escalated:settled_without_payment" }); return; }
   if (!payment.verified_at) {
     const result = await commerce.verifySettlementOnce(quote.quoteId, now);
     if (result.verdict === "disagree") return record({ quoteId: quote.quoteId, from: quote.status, to: "manual_review", action: `escalated:${result.reason}`, transactionHash: result.transactionHash });

@@ -6,7 +6,10 @@ import type { SettlementRpc } from "./stellar-settlement.js";
 
 /** Test-only doubles of the two network readers. Excluded from the production build. */
 
-export type ChainTransfer = { hash: string; ledger: number; from: string; to: string; amount: bigint; succeeded?: boolean };
+/** `closedAt` is the ledger close time; without it the transfer closed "now", after any quote of the test. */
+export type ChainTransfer = { hash: string; ledger: number; from: string; to: string; amount: bigint; succeeded?: boolean; closedAt?: Date };
+
+const closeTime = (transfer?: ChainTransfer) => transfer?.closedAt ?? new Date();
 
 /** Issuer of testnet USDC; its Stellar Asset Contract is USDC_TESTNET_ADDRESS. */
 export const USDC_TESTNET_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
@@ -30,7 +33,7 @@ export function rpcFrom(transfers: ChainTransfer[], latestLedger: number, oldest
       if (!transfer) return { status: rpc.Api.GetTransactionStatus.NOT_FOUND, txHash: hash } as any;
       if (transfer.succeeded === false) return { status: rpc.Api.GetTransactionStatus.FAILED, txHash: hash, ledger: transfer.ledger } as any;
       const event = { contractId: { toXdrObject: () => StrKey.decodeContract(usdcAddressFor(network)) }, body: { type: "v0", v0: { topics: topics(transfer), data: nativeToScVal(transfer.amount, { type: "i128" }) } } };
-      return { status: rpc.Api.GetTransactionStatus.SUCCESS, txHash: hash, ledger: transfer.ledger, events: { transactionEventsXdr: [], contractEventsXdr: [[event]] } } as any;
+      return { status: rpc.Api.GetTransactionStatus.SUCCESS, txHash: hash, ledger: transfer.ledger, createdAt: Math.floor(closeTime(transfer).getTime() / 1000), events: { transactionEventsXdr: [], contractEventsXdr: [[event]] } } as any;
     },
     getEvents: async (request: any) => {
       const events = transfers
@@ -53,7 +56,7 @@ export function horizonFrom(transfers: ChainTransfer[], options: { protocolVersi
   return {
     transaction: async (hash) => {
       const transfer = transfers.find((candidate) => candidate.hash === hash);
-      return transfer ? { successful: transfer.succeeded !== false, ledger: transfer.ledger, createdAt: "2026-11-20T00:00:00Z" } : undefined;
+      return transfer ? { successful: transfer.succeeded !== false, ledger: transfer.ledger, createdAt: closeTime(transfer).toISOString() } : undefined;
     },
     balanceChanges: async (hash) => {
       const transfer = transfers.find((candidate) => candidate.hash === hash);
@@ -87,7 +90,7 @@ export function confirmingChain(payTo: string, amount: bigint, options: { from?:
       getEvents: async () => ({ events: [], cursor: "", latestLedger: ledger + 20, oldestLedger: 1 }) as any,
     } as unknown as SettlementRpc,
     horizon: {
-      transaction: async () => ({ successful: true, ledger, createdAt: "2026-11-20T00:00:00Z" }),
+      transaction: async () => ({ successful: true, ledger, createdAt: new Date().toISOString() }),
       balanceChanges: async () => [{ assetType: "credit_alphanum4", assetCode: "USDC", assetIssuer: USDC_TESTNET_ISSUER, type: "transfer", from, to: payTo, amount: units(amount) }],
       protocolVersion: async () => 30,
     },

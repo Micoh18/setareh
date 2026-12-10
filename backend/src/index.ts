@@ -10,7 +10,7 @@ import { createMcpServer } from "./mcp.js";
 import { resolveTransport } from "./runtime.js";
 import { createShopifyRuntime } from "./shopify-oauth.js";
 import { startSettlementWorker } from "./settlement-worker.js";
-import { checkProtocol } from "./stellar-preflight.js";
+import { PROTOCOL_CHECK_INTERVAL_MS, checkProtocol } from "./stellar-preflight.js";
 import { log } from "./log.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
@@ -28,7 +28,16 @@ if (transport === "http" || transport === "both") {
   app.listen(config.port!, host, () => log("info", "server.listening", { url: config.baseUrl ?? `http://${host}:${config.port}`, authMode: shopify.mode, oauthRoutes: shopify.oauth ? "enabled" : "disabled" }));
   if (config.agentAuth === "off") log("warn", "server.agent_auth", { status: "off", reason: "SETAREH_AGENT_AUTH=off serves /v1 without agent keys; never use it on a public address" });
   // Protocol preflight: say so at start-up when the network moved past the version this build was tested with.
-  void checkProtocol(commerce.chain).then((check) => log(check.supported ? "info" : "warn", "stellar.protocol", { status: check.supported ? "known" : "newer_than_tested", amount: check.rpc.protocolVersion ?? check.horizon.protocolVersion ?? undefined, reason: check.rpc.error ?? check.horizon.error }));
+  // It is repeated while the service runs: /health shows the network as it is now, not as it was at start-up.
+  let lastProtocolStatus: string | undefined;
+  const runProtocolCheck = () => checkProtocol(commerce.chain).then((check) => {
+    const status = !check.supported ? "newer_than_tested" : !check.consistent ? "readers_disagree" : "known";
+    // Logged at start-up and whenever the status changes, not every ten minutes.
+    if (status !== lastProtocolStatus) log(status === "known" ? "info" : "warn", "stellar.protocol", { status, amount: check.rpc.protocolVersion ?? check.horizon.protocolVersion ?? undefined, reason: check.rpc.error ?? check.horizon.error });
+    lastProtocolStatus = status;
+  }).catch(() => undefined);
+  void runProtocolCheck();
+  setInterval(() => void runProtocolCheck(), PROTOCOL_CHECK_INTERVAL_MS).unref();
   const worker = config.settlementWorker ?? { enabled: true, intervalMs: 30_000, maxUnknownMs: 5 * 60_000, maxVerificationMs: 5 * 60_000 };
   if (worker.enabled) {
     const retention = config.retention?.auto ? config.retention : undefined;

@@ -35,7 +35,9 @@ async function main() {
     agentEnvironmentFilePresent: existsSync(resolve(process.cwd(), "agent.env")),
     verifyMode: process.argv.includes("--verify"),
   };
-  if (config.agentAuth === "off") report.warning = "SETAREH_AGENT_AUTH=off: /v1 is served without agent keys. Use it only on a local address.";
+  // Every warning is kept: a second one must not replace the first.
+  const warn = (message: string) => { report.warning = report.warning ? `${report.warning} | ${message}` : message; };
+  if (config.agentAuth === "off") warn("SETAREH_AGENT_AUTH=off: /v1 is served without agent keys. Use it only on a local address.");
   // The deployment lock for real money, and what pubnet would still need. Never the API key itself.
   report.pubnet = { lock: config.pubnetAllowed ? "open" : "closed", missing: missingPubnetSettings(config), facilitatorApiKeySet: Boolean(config.pubnet?.facilitatorApiKey), hardCaps: PUBNET_HARD_CAPS };
   if (process.argv.includes("--verify")) {
@@ -98,7 +100,8 @@ async function main() {
       if (protocol.rpc.error) throw new Error(`${network}: Stellar RPC is not answering: ${protocol.rpc.error}`);
       if (protocol.horizon.error) throw new Error(`${network}: Horizon is not answering: ${protocol.horizon.error}`);
       networks[network] = { facilitator: { connected: true, exact: true }, rpc: { connected: true, protocolVersion: protocol.rpc.protocolVersion }, horizon: { connected: true, protocolVersion: protocol.horizon.protocolVersion }, protocolSupported: protocol.supported };
-      if (!protocol.supported) report.warning = `${network} runs a protocol newer than ${protocol.known}, the version this build was tested with. Run a smoke purchase before accepting payments.`;
+      if (!protocol.consistent) warn(`${network}: Stellar RPC reports protocol ${protocol.rpc.protocolVersion} and Horizon ${protocol.horizon.protocolVersion}. Verification needs both readers to agree; this is a warning only, payments are not blocked by it.`);
+      if (!protocol.supported) warn(`${network} runs a protocol newer than ${protocol.known}, the version this build was tested with. Run a smoke purchase before accepting payments.`);
     }
     const testnet = networks[TESTNET] as { rpc: unknown; horizon: unknown; protocolSupported: boolean };
     report.facilitator = { connected: true, stellarTestnetExact: true };

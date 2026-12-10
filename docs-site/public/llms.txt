@@ -24,6 +24,7 @@ Documentación pública de Setareh, infraestructura de comercio verificable para
 - [Referencia MCP](/referencia/mcp/): Herramientas MCP disponibles para descubrir, cotizar y seguir una compra Setareh.
 - [Seguridad, límites y modelo de amenazas](/seguridad/): Controles implementados, límites del MVP, amenazas tratadas y riesgos que siguen abiertos.
 - [Revisión del flujo de pago](/seguridad/revision-d4/): Informe de la revisión externa del flujo de pago de Setareh, ítem por ítem contra el checklist publicado.
+- [Segunda revisión · corrección de P2](/seguridad/revision-p2/): Revisión corta de la corrección que el revisor puso como condición antes de un pago en la red principal.
 
 ## Límites
 

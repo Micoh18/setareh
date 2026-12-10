@@ -117,9 +117,12 @@ export class CommerceService {
     return this.directory.clientFor(this.merchant(merchantId));
   }
 
-  /** The payout address a quote's payment must reach: its own store's. */
-  recipientFor(quote: Pick<QuoteRecord, "merchantId">): string {
-    return this.merchant(quote.merchantId).stellarRecipient;
+  /**
+   * The payout address a quote's payment must reach: the one its store had when the quote was priced.
+   * Quotes older than that record use their store's current address.
+   */
+  recipientFor(quote: Pick<QuoteRecord, "merchantId"> & Partial<Pick<QuoteRecord, "payTo">>): string {
+    return quote.payTo || this.merchant(quote.merchantId).stellarRecipient;
   }
 
   /**
@@ -161,10 +164,21 @@ export class CommerceService {
     return readers;
   }
 
-  /** What the network must show for a quote to count as paid: the USDC of the quote's own network. */
-  expectedSettlement(quote: Pick<QuoteRecord, "totalUsdc" | "merchantId" | "network">): ExpectedSettlement {
+  /**
+   * What the network must show for a quote to count as paid: the USDC of the quote's own network, to its
+   * store, for its exact amount. With a full quote record it also demands that the transfer closed after
+   * the quote existed and came from whoever signed the payment (review, P1): without those two, a transfer
+   * of the same amount to the same store that never went through Setareh could be presented as this payment.
+   * The payer is only known when the signed authorization could be read; if not, that one check is skipped.
+   */
+  expectedSettlement(quote: Pick<QuoteRecord, "totalUsdc" | "merchantId" | "network"> & Partial<Pick<QuoteRecord, "id" | "createdAt">>): ExpectedSettlement {
     const network = asNetwork(quote.network);
-    return { asset: usdcAddressFor(network), payTo: this.recipientFor(quote), amount: usdcUnits(quote.totalUsdc), network };
+    const createdAt = quote.createdAt ? new Date(quote.createdAt) : undefined;
+    return {
+      asset: usdcAddressFor(network), payTo: this.recipientFor(quote), amount: usdcUnits(quote.totalUsdc), network,
+      ...(createdAt && !Number.isNaN(createdAt.getTime()) ? { notBefore: createdAt } : {}),
+      ...(quote.id ? { payer: this.db.getSignedPayer(quote.id) } : {}),
+    };
   }
 
   /**
@@ -268,9 +282,21 @@ export class CommerceService {
     // Checked again on Shopify's own total (taxes, discounts) and, with no await in between, recorded:
     // two quotes created at once cannot both fit under the same remaining daily amount.
     // The quote keeps the network its store has at this instant; a later change of network never moves it.
-    const current = this.sellingMerchant(merchant.id);
-    this.assertWithinLimits(current, totalUsdc);
-    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
+    let current: MerchantRecord;
+    try {
+      current = this.sellingMerchant(merchant.id);
+      this.assertWithinLimits(current, totalUsdc);
+    } catch (error) {
+      // Shopify's total (taxes, discounts) pushed the quote over a cap after the draft existed: the refusal
+      // must not leave that draft behind in the store (review, P6). Best effort; the refusal stands either way.
+      try {
+        await shopify.deleteDraftOrder(draft.id);
+      } catch (cleanup) {
+        log("warn", "quote.draft_cleanup_failed", { merchantId: merchant.id, reason: (cleanup instanceof Error ? cleanup.message : "delete failed").slice(0, 200) });
+      }
+      throw error;
+    }
+    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, payTo: current.stellarRecipient, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
     return this.presentQuote(quote, draft.name);
   }
 
@@ -283,8 +309,23 @@ export class CommerceService {
     if (quote.status !== "payment_required") throw new Error("Quote has already been submitted for payment and cannot be charged again.");
     this.assertQuoteNetworkOpen(quote);
     const merchant = this.sellingMerchant(quote.merchantId);
-    const { maxOrderUsdc } = effectiveCaps(merchant);
+    // The owner changed where the store is paid after this quote was priced: an unpaid quote is not paid to
+    // the old address (it may have been replaced for a reason) nor silently moved to the new one.
+    if (quote.payTo && quote.payTo !== merchant.stellarRecipient) {
+      log("warn", "quote.recipient_changed", { quoteId: quote.id, merchantId: merchant.id });
+      throw new CommerceError("quote_recipient_changed", "This store changed its payout address after this quote was created. Nothing was charged; create a new quote.", 409);
+    }
+    const { maxOrderUsdc, maxDayUsdc } = effectiveCaps(merchant);
     if (Number(quote.totalUsdc) > maxOrderUsdc) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrderUsdc} USDC per order.`, 402, { limitUsdc: maxOrderUsdc, requestedUsdc: Number(quote.totalUsdc), network: quote.network });
+    // The daily cap is evaluated again at payment (review, P6): it may have been lowered since the quote was
+    // created. A quote counts on the UTC day it was created, at payment as at creation, so a quote made just
+    // before midnight and paid just after is judged against the day it was accepted on, not against the next.
+    const at = new Date();
+    const dayStart = utcDayStart(new Date(quote.createdAt));
+    const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 60 * 60_000).toISOString();
+    // The sum already contains this quote: it is unpaid and not expired.
+    const committed = this.db.committedUsdc(merchant.id, dayStart, at.toISOString(), merchant.network, dayEnd);
+    if (committed > maxDayUsdc + 1e-9) throw new CommerceError("daily_limit_exceeded", `This order exceeds the store's limit of ${maxDayUsdc} USDC per day (UTC). Nothing was charged.`, 402, { limitUsdc: maxDayUsdc, committedUsdc: Number(committed.toFixed(7)), requestedUsdc: Number(quote.totalUsdc), resetsAt: dayEnd });
     return quote;
   }
 

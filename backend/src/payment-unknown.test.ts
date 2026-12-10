@@ -164,6 +164,16 @@ test("reconciliation finds an unreported settlement by its transfer event", asyn
   assert.deepEqual(await reconcile(chain(transfers, 1_020), unknownAttempt()), { verdict: "paid", transactionHash: "bb".repeat(32), ledger: 1_003, source: "event_search" });
 });
 
+test("reconciliation's event search does not take a transfer that closed before the quote for its payment", async () => {
+  // The buyer paid this store the same amount an hour ago, for something else. It falls inside the search window by ledger.
+  const earlier: ChainTransfer = { hash: "c1".repeat(32), ledger: 1_001, from: buyer.publicKey(), to: merchant, amount: quoteUnits, closedAt: new Date(Date.now() - 60 * 60_000) };
+  const alone = await reconcile(chain([earlier], 1_005), unknownAttempt());
+  assert.equal(alone.verdict, "pending", "not paid: the only match predates the quote");
+  // With the real payment also on the network, that one is found and it is not ambiguous.
+  const real: ChainTransfer = { hash: "c2".repeat(32), ledger: 1_003, from: buyer.publicKey(), to: merchant, amount: quoteUnits };
+  assert.deepEqual(await reconcile(chain([earlier, real], 1_005), unknownAttempt()), { verdict: "paid", transactionHash: "c2".repeat(32), ledger: 1_003, source: "event_search" });
+});
+
 test("reconciliation refuses to pick between two matching transfers or reuse another quote's", async () => {
   const transfers = [
     { hash: "ee".repeat(32), ledger: 1_003, from: buyer.publicKey(), to: merchant, amount: quoteUnits },

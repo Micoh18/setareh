@@ -25,6 +25,11 @@ export type QuoteRecord = {
   shopifyDraftOrderId: string;
   idempotencyKey: string;
   createdAt: string;
+  /**
+   * The store's payout address when the quote was priced (review, P3 and P13). The 402 challenge, the
+   * verification and the worker use this one; null for quotes older than the column.
+   */
+  payTo?: string | null;
 };
 
 export type OrderRecord = {
@@ -84,7 +89,8 @@ export type MerchantRecord = {
   activatedAt: string | null;
 };
 
-export type AgentKeyRecord = { id: string; merchantId: string; label: string; prefix: string; createdAt: string; revokedAt: string | null; lastUsedAt: string | null };
+/** `expiresAt` null means the key does not expire: every key issued before expiry existed (review, P12). */
+export type AgentKeyRecord = { id: string; merchantId: string; label: string; prefix: string; createdAt: string; revokedAt: string | null; lastUsedAt: string | null; expiresAt: string | null };
 
 /** Statuses in which a quote's amount counts against the store's daily cap: paid, in flight, or held for a person. */
 const DAILY_CAP_COMMITTED: QuoteStatus[] = ["payment_submitted", "payment_settled", "creating_shopify_order", "created", "payment_unknown", "manual_review", "out_of_stock", "shopify_failed"];
@@ -200,6 +206,10 @@ export class SetarehDatabase {
       // D4: a quote keeps the network it was priced on. Every quote before this column was a testnet quote.
       this.db.exec("ALTER TABLE quote ADD COLUMN network TEXT NOT NULL DEFAULT 'stellar:testnet'");
     }
+    if (!quoteColumns.some((column) => column.name === "pay_to")) {
+      // A quote keeps the payout address it was priced with. Older quotes have none and use their store's current one.
+      this.db.exec("ALTER TABLE quote ADD COLUMN pay_to TEXT");
+    }
     if (!quoteColumns.some((column) => column.name === "agent_key_id")) {
       this.db.exec("ALTER TABLE quote ADD COLUMN agent_key_id TEXT");
     }
@@ -209,6 +219,11 @@ export class SetarehDatabase {
     }
     if (!quoteColumns.some((column) => column.name === "personal_data_purged_at")) {
       this.db.exec("ALTER TABLE quote ADD COLUMN personal_data_purged_at TEXT");
+    }
+    const agentKeyColumns = this.db.prepare("PRAGMA table_info(agent_key)").all() as Array<{ name: string }>;
+    if (!agentKeyColumns.some((column) => column.name === "expires_at")) {
+      // Keys issued before this column keep working without an expiry; new ones get one.
+      this.db.exec("ALTER TABLE agent_key ADD COLUMN expires_at TEXT");
     }
     const paymentColumns = this.db.prepare("PRAGMA table_info(payment)").all() as Array<{ name: string }>;
     if (!paymentColumns.some((column) => column.name === "verified_at")) {
@@ -335,10 +350,11 @@ export class SetarehDatabase {
    * USDC a store already has committed in a period on one network: paid or in-flight quotes, plus unpaid
    * quotes that can still be paid. Testnet USDC has no value, so it never counts against a pubnet cap.
    */
-  committedUsdc(merchantId: string, since: string, at = now(), network = "stellar:testnet"): number {
+  committedUsdc(merchantId: string, since: string, at = now(), network = "stellar:testnet", until?: string): number {
+    // `until` closes the period (exclusive): the sum of one UTC day that is already over.
     const row = this.db.prepare(`SELECT COALESCE(SUM(CAST(total_usdc AS REAL)), 0) AS total FROM quote
-      WHERE merchant_id = ? AND network = ? AND created_at >= ? AND (status IN (${DAILY_CAP_COMMITTED.map(() => "?").join(", ")}) OR (status IN ('quoted', 'payment_required') AND expires_at > ?))`)
-      .get(merchantId, network, since, ...DAILY_CAP_COMMITTED, at) as { total: number };
+      WHERE merchant_id = ? AND network = ? AND created_at >= ?${until ? " AND created_at < ?" : ""} AND (status IN (${DAILY_CAP_COMMITTED.map(() => "?").join(", ")}) OR (status IN ('quoted', 'payment_required') AND expires_at > ?))`)
+      .get(...[merchantId, network, since, ...(until ? [until] : []), ...DAILY_CAP_COMMITTED, at]) as { total: number };
     return Number(row.total);
   }
 
@@ -349,15 +365,16 @@ export class SetarehDatabase {
   }
 
   /** Stores only the hash of an agent key; the key itself is shown once by whoever created it. */
-  createAgentKey(input: { id: string; merchantId: string; label: string; prefix: string; keyHash: string }): AgentKeyRecord {
+  createAgentKey(input: { id: string; merchantId: string; label: string; prefix: string; keyHash: string; expiresAt?: string | null }): AgentKeyRecord {
     const createdAt = now();
-    this.db.prepare("INSERT INTO agent_key (id, merchant_id, label, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(input.id, input.merchantId, input.label, input.prefix, input.keyHash, createdAt);
-    return { id: input.id, merchantId: input.merchantId, label: input.label, prefix: input.prefix, createdAt, revokedAt: null, lastUsedAt: null };
+    const expiresAt = input.expiresAt ?? null;
+    this.db.prepare("INSERT INTO agent_key (id, merchant_id, label, prefix, key_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(input.id, input.merchantId, input.label, input.prefix, input.keyHash, createdAt, expiresAt);
+    return { id: input.id, merchantId: input.merchantId, label: input.label, prefix: input.prefix, createdAt, revokedAt: null, lastUsedAt: null, expiresAt };
   }
 
-  /** The active key with this hash, if any; revoked keys never match. */
-  findAgentKey(keyHash: string): AgentKeyRecord | undefined {
-    const row = this.db.prepare("SELECT * FROM agent_key WHERE key_hash = ? AND revoked_at IS NULL").get(keyHash) as Record<string, unknown> | undefined;
+  /** The active key with this hash, if any; revoked and expired keys never match. */
+  findAgentKey(keyHash: string, at = now()): AgentKeyRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM agent_key WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)").get(keyHash, at) as Record<string, unknown> | undefined;
     return row ? this.agentKeyFromRow(row) : undefined;
   }
 
@@ -414,9 +431,9 @@ export class SetarehDatabase {
 
   createQuote(input: Omit<QuoteRecord, "createdAt" | "fxSource" | "network"> & { fxSource?: string; network?: string }): QuoteRecord {
     const quote: QuoteRecord = { ...input, network: input.network ?? "stellar:testnet", fxSource: input.fxSource ?? "configured_demo_rate", createdAt: now() };
-    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt);
+    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at, pay_to)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt, quote.payTo ?? null);
     this.recordTransition(quote.id, null, quote.status);
     return quote;
   }
@@ -506,6 +523,12 @@ export class SetarehDatabase {
     this.db.prepare("INSERT INTO payment_attempt (id, quote_id, outcome, error_reason, facilitator_transaction, payer, amount, pay_to, signature_expiration_ledger, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(attempt.id, attempt.quoteId, attempt.outcome, attempt.errorReason, attempt.facilitatorTransaction, attempt.payer, attempt.amount, attempt.payTo, attempt.signatureExpirationLedger, attempt.createdAt);
     return attempt;
+  }
+
+  /** Who signed the payment of a quote, as read from the signed authorization when it was submitted; undefined if it could not be read. */
+  getSignedPayer(quoteId: string): string | undefined {
+    const row = this.db.prepare("SELECT payer FROM payment_attempt WHERE quote_id = ? AND payer IS NOT NULL ORDER BY created_at ASC, rowid ASC LIMIT 1").get(quoteId) as { payer: string } | undefined;
+    return row?.payer;
   }
 
   getLatestPaymentAttempt(quoteId: string): PaymentAttemptRecord | undefined {
@@ -675,6 +698,7 @@ export class SetarehDatabase {
     return {
       id: String(row.id), merchantId: String(row.merchant_id), agentKeyId: row.agent_key_id === null || row.agent_key_id === undefined ? null : String(row.agent_key_id), network: String(row.network ?? "stellar:testnet"), status: row.status as QuoteStatus,
       currencyShopify: String(row.currency_shopify), totalShopify: String(row.total_shopify), currencyPayment: String(row.currency_payment), totalUsdc: String(row.total_usdc), fxRate: String(row.fx_rate), fxSource: String(row.fx_source), expiresAt: String(row.expires_at), shippingAddressJson: String(row.shipping_address_json), lineItemsJson: String(row.line_items_json), email: String(row.email), shopifyDraftOrderId: String(row.shopify_draft_order_id), idempotencyKey: String(row.idempotency_key), createdAt: String(row.created_at),
+      payTo: row.pay_to === null || row.pay_to === undefined ? null : String(row.pay_to),
     };
   }
 
@@ -689,7 +713,7 @@ export class SetarehDatabase {
 
   private agentKeyFromRow(row: Record<string, unknown>): AgentKeyRecord {
     const text = (value: unknown) => (value === null || value === undefined ? null : String(value));
-    return { id: String(row.id), merchantId: String(row.merchant_id), label: String(row.label), prefix: String(row.prefix), createdAt: String(row.created_at), revokedAt: text(row.revoked_at), lastUsedAt: text(row.last_used_at) };
+    return { id: String(row.id), merchantId: String(row.merchant_id), label: String(row.label), prefix: String(row.prefix), createdAt: String(row.created_at), revokedAt: text(row.revoked_at), lastUsedAt: text(row.last_used_at), expiresAt: text(row.expires_at) };
   }
 
   private orderFromRow(row: Record<string, unknown>): OrderRecord {

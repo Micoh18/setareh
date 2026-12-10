@@ -1,6 +1,6 @@
 import { Asset } from "@stellar/stellar-sdk";
 import { TESTNET, passphraseFor, type StellarNetwork } from "./networks.js";
-import { usdcUnits, type ExpectedSettlement, type SettlementLookup } from "./stellar-settlement.js";
+import { closedBeforeQuote, usdcUnits, type ExpectedSettlement, type SettlementLookup } from "./stellar-settlement.js";
 
 /**
  * Horizon is the second, independent view of the network used to verify a settlement. It is read
@@ -72,6 +72,7 @@ export async function lookupTransactionOnHorizon(horizon: HorizonApi, hash: stri
   const transaction = await horizon.transaction(hash);
   if (!transaction) return { found: false, reason: "not_found" };
   if (!transaction.successful) return { found: false, reason: "transaction_failed" };
+  if (closedBeforeQuote(Date.parse(transaction.createdAt), expected)) return { found: false, reason: "mismatch" };
   const changes = await horizon.balanceChanges(hash);
   const paid = changes.some((change) => change.type === "transfer" && contractAddressOf(change, expected.network ?? TESTNET) === expected.asset && change.to === expected.payTo
     && usdcUnits(change.amount) === expected.amount && (!expected.payer || change.from === expected.payer));

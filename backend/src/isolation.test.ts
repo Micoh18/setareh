@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Keypair } from "@stellar/stellar-sdk";
-import { issueAgentKey } from "./agent-keys.js";
+import { hashAgentKey, issueAgentKey } from "./agent-keys.js";
 import { confirmingChain } from "./chain-double.test-support.js";
 import { CommerceService } from "./commerce.js";
 import type { SetarehConfig } from "./config.js";
@@ -27,8 +27,8 @@ const PRICE_CLP = 12_000; // 12 USDC at the configured rate
 const supported = { kinds: [{ x402Version: 2, scheme: "exact", network: "stellar:testnet", extra: { areFeesSponsored: true } }], extensions: [], signers: {} };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function storeDouble(domain: string) {
-  const calls = { createDraftOrder: 0, completeDraftOrder: 0 };
+function storeDouble(domain: string, draftSurchargeClp = 0) {
+  const calls = { createDraftOrder: 0, completeDraftOrder: 0, deleteDraftOrder: 0 };
   const variant = { id: VARIANT, title: "Default Title", sku: null, price: String(PRICE_CLP), inventoryQuantity: 50, inventoryPolicy: "DENY", availableForSale: true, product: { id: "gid://shopify/Product/1", title: `Producto de ${domain}`, handle: "producto", status: "ACTIVE" } };
   const client = {
     domain,
@@ -36,16 +36,17 @@ function storeDouble(domain: string) {
     getVariant: async () => variant,
     createDraftOrder: async (input: { items: Array<{ quantity: number }> }) => {
       calls.createDraftOrder += 1;
-      const total = input.items.reduce((sum, item) => sum + item.quantity * PRICE_CLP, 0);
+      const total = input.items.reduce((sum, item) => sum + item.quantity * PRICE_CLP, 0) + draftSurchargeClp;
       return { id: `gid://shopify/DraftOrder/${domain}-${calls.createDraftOrder}`, name: `#D${calls.createDraftOrder}`, invoiceUrl: null, status: "OPEN", totalPrice: total.toFixed(2), currencyCode: "CLP" };
     },
+    deleteDraftOrder: async () => { calls.deleteDraftOrder += 1; },
     completeDraftOrder: async () => { calls.completeDraftOrder += 1; return { id: `gid://shopify/Order/${domain}-${calls.completeDraftOrder}`, name: `#10${calls.completeDraftOrder}` }; },
     attachPaymentEvidence: async () => undefined,
   };
   return { calls, client };
 }
 
-async function harness(options: { settleDelayMs?: number; limitsA?: { maxOrderUsdc: number; maxDayUsdc: number } } = {}) {
+async function harness(options: { settleDelayMs?: number; limitsA?: { maxOrderUsdc: number; maxDayUsdc: number }; draftSurchargeClpA?: number } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "setareh-isolation-"));
   const settle = { calls: 0 };
   const facilitator = createServer(async (request, response) => {
@@ -67,7 +68,7 @@ async function harness(options: { settleDelayMs?: number; limitsA?: { maxOrderUs
   database.registerInstalledMerchant(SHOP_B);
   database.completeMerchantSetup({ shopDomain: SHOP_A, name: "Tienda A", stellarRecipient: addressA, ...(options.limitsA ?? { maxOrderUsdc: 20, maxDayUsdc: 30 }) });
   database.completeMerchantSetup({ shopDomain: SHOP_B, name: "Tienda B", stellarRecipient: addressB, maxOrderUsdc: 20, maxDayUsdc: 100 });
-  const stores = { "tienda-a": storeDouble(SHOP_A), "tienda-b": storeDouble(SHOP_B) };
+  const stores = { "tienda-a": storeDouble(SHOP_A, options.draftSurchargeClpA), "tienda-b": storeDouble(SHOP_B) };
   const config: SetarehConfig = { databasePath: dbPath, merchantName: "unused", stellarNetwork: "stellar:testnet", stellarAsset: "USDC", stellarMerchantAddress: addressA, facilitatorUrl: `http://127.0.0.1:${facilitatorAddress.port}`, maxQuoteUsdc: 30, quoteTtlMinutes: 10, usdcPerClp: 0.001, verification: { attempts: 2, delayMs: 10 } };
   const directoryOfStores = { clientFor: (merchant: { id: string }) => stores[merchant.id as keyof typeof stores].client as any };
   const service = new CommerceService(config, database, directoryOfStores, confirmingChain(addressA, 120_000_000n));
@@ -216,6 +217,96 @@ test("I5: retrying a paid quote is refused (409) with one settlement and one ord
   } finally { await run.close(); }
 });
 
+test("P8: a store disabled after quoting cannot be paid (409), nothing settles and the other store keeps selling", async () => {
+  const run = await harness();
+  try {
+    const { quoteId } = (await (await run.quote(run.keyA)).json()) as { quoteId: string };
+    // The buyer already holds a valid challenge when the operator stops the store.
+    const challenge = run.challengeOf(await run.unpaid(run.keyA, quoteId));
+    run.database.setMerchantStatus("tienda-a", "disabled");
+
+    const signed = await run.pay(run.keyA, quoteId, challenge, "signature-after-disable");
+    assert.equal(signed.status, 409, "the signed payment of the earlier quote is refused");
+    assert.equal(await errorCode(signed), "merchant_not_enabled");
+    assert.equal((await run.unpaid(run.keyA, quoteId)).status, 409, "no new challenge is issued either");
+    assert.equal((await run.quote(run.keyA)).status, 409, "and no new quote");
+    assert.equal(run.settle.calls, 0, "the facilitator was never asked to settle");
+    assert.equal(run.stores["tienda-a"].calls.completeDraftOrder, 0, "no order");
+
+    assert.equal((await run.quote(run.keyB)).status, 201, "the other store is not affected");
+
+    run.database.setMerchantStatus("tienda-a", "active");
+    assert.equal((await run.unpaid(run.keyA, quoteId)).status, 402, "enabled again, the same quote is payable while it has not expired");
+  } finally { await run.close(); }
+});
+
+test("P6: the daily cap is checked again at payment, and a quote refused on Shopify's total leaves no draft", async () => {
+  const run = await harness();
+  try {
+    const { quoteId } = (await (await run.quote(run.keyA)).json()) as { quoteId: string }; // 12 of 30
+    // The owner lowers the daily cap after the quote exists.
+    run.database.setMerchantLimits("tienda-a", { maxOrderUsdc: 20, maxDayUsdc: 10 });
+    const refused = await run.unpaid(run.keyA, quoteId);
+    assert.equal(refused.status, 402);
+    assert.equal(refused.headers.get("payment-required"), null, "a store limit, not an x402 challenge");
+    assert.equal(await errorCode(refused), "daily_limit_exceeded");
+    assert.equal(run.settle.calls, 0);
+    run.database.setMerchantLimits("tienda-a", { maxOrderUsdc: 20, maxDayUsdc: 30 });
+    assert.equal((await run.unpaid(run.keyA, quoteId)).status, 402, "back under the cap");
+    assert.notEqual((await run.unpaid(run.keyA, quoteId)).headers.get("payment-required"), null, "the challenge is issued again");
+  } finally { await run.close(); }
+
+  // Catalog estimate 12 USDC fits the 20 cap; Shopify's own total, 21, does not.
+  const taxed = await harness({ draftSurchargeClpA: 9_000 });
+  try {
+    const over = await taxed.quote(taxed.keyA);
+    assert.equal(over.status, 402);
+    assert.equal(await errorCode(over), "order_limit_exceeded");
+    assert.equal(taxed.stores["tienda-a"].calls.createDraftOrder, 1);
+    assert.equal(taxed.stores["tienda-a"].calls.deleteDraftOrder, 1, "the draft created before the refusal is removed");
+  } finally { await taxed.close(); }
+});
+
+test("P3/P13: a quote keeps the payout address it was priced with; if the store changes it, the unpaid quote is refused", async () => {
+  const run = await harness();
+  try {
+    const { quoteId } = (await (await run.quote(run.keyA)).json()) as { quoteId: string };
+    assert.equal(run.challengeOf(await run.unpaid(run.keyA, quoteId)).accepts[0]?.payTo, run.addressA);
+    assert.equal(run.database.getQuote(quoteId)?.payTo, run.addressA, "frozen in the quote");
+
+    const moved = Keypair.random().publicKey();
+    run.database.completeMerchantSetup({ shopDomain: SHOP_A, name: "Tienda A", stellarRecipient: moved, maxOrderUsdc: 20, maxDayUsdc: 30 });
+    assert.equal(run.service.recipientFor(run.database.getQuote(quoteId)!), run.addressA, "everything about this quote still means the address it was priced with");
+
+    const refused = await run.unpaid(run.keyA, quoteId);
+    assert.equal(refused.status, 409);
+    assert.equal(await errorCode(refused), "quote_recipient_changed");
+    assert.equal(refused.headers.get("payment-required"), null, "no challenge to either address");
+    assert.equal(run.settle.calls, 0);
+
+    const fresh = (await (await run.quote(run.keyA)).json()) as { quoteId: string; payment: { payTo: string } };
+    assert.equal(fresh.payment.payTo, moved, "a new quote is priced with the new address");
+    assert.equal(run.challengeOf(await run.unpaid(run.keyA, fresh.quoteId)).accepts[0]?.payTo, moved);
+  } finally { await run.close(); }
+});
+
+test("P6: at payment a quote counts on the UTC day it was created, so one made before midnight is not refused after it", async () => {
+  const run = await harness({ limitsA: { maxOrderUsdc: 20, maxDayUsdc: 20 } });
+  try {
+    const first = (await (await run.quote(run.keyA)).json()) as { quoteId: string }; // 12 of 20
+    // Move it to yesterday, 23:55 UTC, still unexpired: accepted under yesterday's cap.
+    const raw = new DatabaseSync(run.dbPath);
+    const yesterday = new Date(new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z").getTime() - 5 * 60_000).toISOString();
+    raw.prepare("UPDATE quote SET created_at = ? WHERE id = ?").run(yesterday, first.quoteId);
+    raw.close();
+    assert.equal((await run.quote(run.keyA)).status, 201, "today's amount starts from zero: 12 of 20");
+
+    const challenge = await run.unpaid(run.keyA, first.quoteId);
+    assert.equal(challenge.status, 402);
+    assert.notEqual(challenge.headers.get("payment-required"), null, "payable: 12 of yesterday's 20, not 24 of today's");
+  } finally { await run.close(); }
+});
+
 test("I6: two simultaneous payments of the same quote settle once; the other gets 409", async () => {
   const run = await harness({ settleDelayMs: 150 });
   try {
@@ -247,6 +338,28 @@ test("agent keys are stored as hashes and never written to the log", async () =>
     assert.equal(request?.agentKey, run.keyRecordA.prefix, "requests are attributed by the key's public prefix");
     assert.equal(run.database.getQuote(((run.database as any).db.prepare("SELECT id FROM quote").get() as { id: string }).id)?.agentKeyId, run.keyRecordA.id, "a quote remembers which agent created it");
   } finally { restore(); await run.close(); }
+});
+
+test("P12: a new agent key expires; an expired key answers 401 like a revoked one, and older keys without expiry keep working", async () => {
+  const run = await harness();
+  try {
+    assert.ok(run.keyRecordA.expiresAt, "a new key has an expiry");
+    const days = (new Date(run.keyRecordA.expiresAt!).getTime() - Date.now()) / (24 * 60 * 60_000);
+    assert.ok(days > 89 && days <= 90, "90 days by default");
+
+    const short = issueAgentKey(run.database, { merchantId: "tienda-a", label: "clave vencida", days: 1, now: new Date(Date.now() - 2 * 24 * 60 * 60_000) });
+    const expired = await run.quote(short.key);
+    assert.equal(expired.status, 401);
+    assert.equal(await errorCode(expired), "invalid_agent_key");
+
+    // A key from before expiry existed: no date, still valid.
+    const legacy = "sak_0a0b0c0d_" + "L".repeat(43);
+    run.database.createAgentKey({ id: "legacy-key", merchantId: "tienda-a", label: "anterior", prefix: "0a0b0c0d", keyHash: hashAgentKey(legacy) });
+    assert.equal((await run.quote(legacy)).status, 201);
+
+    assert.throws(() => issueAgentKey(run.database, { merchantId: "tienda-a", label: "x", days: 0 }), /between 1 and 366 days/);
+    assert.throws(() => issueAgentKey(run.database, { merchantId: "tienda-a", label: "x", days: 5_000 }), /between 1 and 366 days/);
+  } finally { await run.close(); }
 });
 
 test("the quote rate limit is per agent and survives a restart of the service", async () => {

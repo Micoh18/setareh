@@ -115,13 +115,13 @@ y por reproducir P2 en vez de darlo por bueno.
 | `npm run audit:prod` falla por `ws` | **Corregida** en [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) (`ws` fijado en 8.23.0). El aviso apareció en nuestra auditoría el 1 de diciembre, después de fijar el commit de la revisión |
 | Checklist desactualizado en `7b3dd67` | **Corregida** en `main` desde el [PR #35](https://github.com/Micoh18/setareh/pull/35), que se mergeó después de `7b3dd67`. El error fue nuestro: fijamos la revisión a un commit que no contenía su propio checklist actualizado. La próxima revisión se fija a un commit que sí lo tenga |
 | Fallo intermitente del primer `npm test` (prueba de P10) | **En discusión.** No lo hemos reproducido en esa prueba. Sí reprodujimos uno parecido en otra (`merchant-cli.test.ts`): con la suite completa en paralelo, un subproceso pasó su límite de 30 segundos. Ese límite se subió; la causa del de P10 sigue sin identificar |
-| P1 y P2: no se comprueba quién pagó ni que la transacción sea posterior al quote | **Aceptada como riesgo en testnet, abierta para mainnet.** Con P2 corregido queda un caso: una transferencia del monto exacto a la tienda que nunca pasó por Setareh. Exige un facilitador malicioso. Está en los [riesgos abiertos](/seguridad/#riesgos-abiertos-2026-11-24) |
-| P3 y P13: el destinatario no se congela en el quote | **Aceptada como riesgo**, anotada en los riesgos abiertos |
-| P6: el tope diario no se vuelve a evaluar al pagar; draft huérfano si el total real supera el estimado | **Aceptada como riesgo en testnet, abierta para mainnet** |
-| P8: sin prueba automática de que una tienda deshabilitada no paga un quote ya creado | **Abierta.** Falta escribir la prueba |
-| P9: el escalamiento a `manual_review` no pasa por una transición | **Abierta**, sin cambio |
-| P12: las claves de agente no vencen | **Aceptada como riesgo**, anotada en los riesgos abiertos |
-| P15: `/health` muestra un preflight guardado desde el arranque y no marca versiones distintas entre RPC y Horizon | **Abierta**, sin cambio |
+| P1 y P2: no se comprueba quién pagó ni que la transacción sea posterior al quote | **Corregida** el 2026-12-10: la verificación exige el pagador que firmó y que la transferencia sea posterior al quote. Sin revisión externa todavía. Antes: aceptada como riesgo en testnet. Con P2 corregido quedaba un caso: una transferencia del monto exacto a la tienda que nunca pasó por Setareh. Exige un facilitador malicioso. Está en los [riesgos abiertos](/seguridad/#riesgos-abiertos-2026-11-24) |
+| P3 y P13: el destinatario no se congela en el quote | **Corregida** el 2026-12-10: el quote guarda su dirección de cobro. Sin revisión externa todavía |
+| P6: el tope diario no se vuelve a evaluar al pagar; draft huérfano si el total real supera el estimado | **Corregida** el 2026-12-10: el tope diario se reevalúa al pagar y el borrador se borra. Sin revisión externa todavía |
+| P8: sin prueba automática de que una tienda deshabilitada no paga un quote ya creado | **Corregida** el 2026-12-10: prueba "P8" en `isolation.test.ts`. Sigue sin prueba de que un pago en vuelo termina |
+| P9: el escalamiento a `manual_review` no pasa por una transición | **Corregida** el 2026-12-10 |
+| P12: las claves de agente no vencen | **Corregida** el 2026-12-10 para las claves nuevas (90 días); las anteriores no vencen hasta reemplazarlas |
+| P15: `/health` muestra un preflight guardado desde el arranque y no marca versiones distintas entre RPC y Horizon | **Corregida** el 2026-12-10: el chequeo se repite cada 10 minutos y marca versiones distintas |
 | P7 y P16: nunca ejecutados contra pubnet | De acuerdo. No se ejecutan mientras el veredicto sea "no aprobado" |
 
 Con este veredicto no hay canario en `stellar:pubnet`. Para pedirlo de nuevo
@@ -130,27 +130,48 @@ la contenga.
 
 ## Plan de corrección
 
-Publicado el 2026-12-09. Con el veredicto "no aprobado" no se hace ningún
-pago en `stellar:pubnet`. Este plan dice qué se corrige, en qué orden y para
-cuándo, y qué tiene que pasar antes de volver a pedir el canario. Las fechas
-son compromisos del equipo; si una se mueve, se anota aquí con el motivo.
+Publicado el 2026-12-09 y ajustado el 2026-12-10. La primera versión marcaba
+como condición para la red principal varias observaciones que el revisor
+aceptó como riesgo. Esta versión separa lo que él puso como condición de lo
+que el equipo se compromete a cerrar después. Si una fecha se mueve, se anota
+aquí con el motivo.
 
-| # | Qué | Bloquea la red principal | Fecha comprometida | Cómo se comprueba |
-| --- | --- | --- | --- | --- |
-| 1 | P8: prueba automática de que una tienda deshabilitada no paga una cotización ya creada | Sí | 2026-12-18 | Prueba con nombre en CI |
-| 2 | P1 y P2: comprobar que la transferencia verificada es posterior a la cotización y que quien paga es quien firmó el pago | Sí | 2027-01-15 | Prueba con una transferencia del monto exacto que nunca pasó por Setareh: la cotización queda en `manual_review`, sin orden |
-| 3 | P3 y P13: congelar la dirección de cobro en la cotización | Sí | 2027-01-15 | Prueba que cambia la dirección de la tienda entre cotizar y pagar |
-| 4 | P6: volver a evaluar el tope diario al pagar y no dejar un borrador huérfano si el total real supera el estimado | Sí | 2027-01-22 | Pruebas con dos pagos simultáneos al límite y con un total mayor al estimado |
-| 5 | P9: que el paso a `manual_review` pase por una transición registrada | No | 2027-01-22 | El paso aparece en el historial de la cotización |
-| 6 | P15: `/health` con el estado actual de la red y aviso si RPC y Horizon van en versiones distintas | No | 2027-01-22 | Prueba con versiones distintas en las dos fuentes |
-| 7 | P12: claves de agente con vencimiento | No | 2027-01-29 | Prueba con una clave vencida: `401` |
-| 8 | Fallo intermitente de la primera corrida de `npm test` | No | 2027-01-29 | Identificar la causa o declarar que no se reprodujo en 20 corridas seguidas |
-| 9 | Segunda revisión externa, sobre un commit que contenga las correcciones 1 a 4 y la de P2, y su propio checklist | Sí | Pedirla a más tardar el 2027-02-05 | Informe publicado en esta página |
-| 10 | P7 y P16: kill-switch y topes ejecutados contra `stellar:pubnet` | Sí | Sólo después de un veredicto "aprobado" o "aprobado con observaciones" | Registro del kill-switch antes del primer pago |
+### Antes del primer pago en la red principal
 
-Ya corregido desde la revisión: P2 (un hash liquida un solo quote), la
-dependencia `ws` y el checklist desactualizado; ver la tabla de arriba.
+Son las condiciones del veredicto, más una prueba que el equipo decidió no
+dejar abierta.
 
-Mientras este plan no se complete, la tienda piloto y la segunda tienda se
-quedan en `stellar:testnet`, y el cerrojo de la red principal sigue cerrado.
+| # | Condición | Estado |
+| --- | --- | --- |
+| 1 | P2 corregido, con su prueba | Hecho el 2026-12-03 ([PR #38](https://github.com/Micoh18/setareh/pull/38)) |
+| 2 | P2 revisado por alguien externo | **Pendiente.** [Segunda revisión](/seguridad/revision-p2/), pedida a más tardar el 2026-12-18 |
+| 3 | `npm run audit:prod` en verde | Hecho el 2026-12-02 |
+| 4 | Fichas P7 y P16 al día | Hecho el 2026-11-30 ([PR #35](https://github.com/Micoh18/setareh/pull/35)) |
+| 5 | P8: prueba de que una tienda detenida no paga una cotización ya creada | Hecho el 2026-12-10. No era condición del revisor |
+| 6 | Ensayo en la red principal: `doctor -- --verify` con el cerrojo abierto, `SETAREH_OPERATOR` definido, una cotización sobre el tope que responde `402` sin crear borrador, una compra de 1 a 2 USDC reales y el kill-switch probado sobre la tienda | Pendiente. Sólo después de un veredicto favorable en el punto 2 |
 
+Después del punto 6 vienen los tres pagos del canario, con tope de 5 USDC por
+orden y 20 por día.
+
+### Lo que el revisor dejó como observación
+
+El revisor no puso estos puntos como condición. Se corrigieron el 2026-12-10
+para llegar al canario con menos riesgos abiertos. **Ninguno ha pasado por una
+revisión externa.** El detalle de cada uno, con su prueba y lo que no cubre,
+está en [Cambios posteriores al commit revisado](/seguridad/#cambios-posteriores-al-commit-revisado).
+
+| # | Qué | Estado |
+| --- | --- | --- |
+| 7 | P1: la transferencia verificada viene de quien firmó y es posterior al quote | Hecho el 2026-12-10 |
+| 8 | P3 y P13: la dirección de cobro queda fija en el quote | Hecho el 2026-12-10 |
+| 9 | P6: el tope diario se evalúa otra vez al pagar; sin borrador huérfano | Hecho el 2026-12-10 |
+| 10 | P9: paso a `manual_review` por transición | Hecho el 2026-12-10 |
+| 11 | P15: chequeo de protocolo repetido y aviso si RPC y Horizon difieren | Hecho el 2026-12-10 |
+| 12 | P12: claves de agente con vencimiento | Hecho el 2026-12-10 para las claves nuevas |
+| 13 | Fallo intermitente de la primera corrida de `npm test`: identificar la causa o declarar que no se reprodujo en 20 corridas seguidas | Pendiente, 2027-01-29 |
+
+No se suben los topes de 5 y 20 USDC sin que alguien externo haya revisado los
+puntos 7 a 9.
+
+Mientras los puntos 2 y 6 no estén cerrados, las dos tiendas se quedan en
+`stellar:testnet` y el cerrojo de la red principal sigue cerrado.

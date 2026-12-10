@@ -114,6 +114,15 @@ export class ShopifyClient {
     return data.draftOrderCreate.draftOrder;
   }
 
+  /** Removes a draft that will never be paid (a quote refused after Shopify had already created it). */
+  async deleteDraftOrder(id: string): Promise<void> {
+    const data = await this.graphql<{ draftOrderDelete: { deletedId: string | null; userErrors: ShopifyUserError[] } }>(
+      `mutation DeleteDraft($input: DraftOrderDeleteInput!) { draftOrderDelete(input: $input) { deletedId userErrors { field message } } }`,
+      { input: { id } },
+    );
+    assertNoUserErrors(data.draftOrderDelete.userErrors, "Unable to delete Shopify draft order");
+  }
+
   async completeDraftOrder(id: string): Promise<{ id: string; name: string }> {
     const data = await this.graphql<{ draftOrderComplete: { draftOrder: { order: { id: string; name: string } | null } | null; userErrors: ShopifyUserError[] } }>(`mutation CompleteDraft($id: ID!) { draftOrderComplete(id: $id) { draftOrder { order { id name } } userErrors { field message } } }`, { id });
     assertNoUserErrors(data.draftOrderComplete.userErrors, "Unable to complete Shopify draft order");
