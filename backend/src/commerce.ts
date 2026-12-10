@@ -3,7 +3,7 @@ import type { SetarehConfig } from "./config.js";
 import { SetarehDatabase, merchantIdFromShop, type MerchantRecord, type QuoteRecord } from "./db.js";
 import { rpc } from "@stellar/stellar-sdk";
 import { log } from "./log.js";
-import { TESTNET, effectiveCaps, endpointsFor, isStellarNetwork, networkOpen, usdcAddressFor, valueNotice, type StellarNetwork } from "./networks.js";
+import { PUBNET, TESTNET, effectiveCaps, endpointsFor, isStellarNetwork, networkOpen, usdcAddressFor, valueNotice, type StellarNetwork } from "./networks.js";
 import { verificationEvidence, verifySettlement, type ChainReaders, type VerificationResult } from "./settlement-verification.js";
 import { createHorizonClient } from "./stellar-horizon.js";
 import { describeSignedTransfer, usdcUnits, type ExpectedSettlement } from "./stellar-settlement.js";
@@ -34,6 +34,9 @@ export function asNetwork(value: string): StellarNetwork {
 
 /** Network readers per network; tests inject one set (taken as testnet's) or one per network. */
 export type ChainReadersByNetwork = Partial<Record<StellarNetwork, ChainReaders>>;
+
+/** The conversion (SETAREH_USDC_PER_CLP) and the flat shipping are defined in Chilean pesos, so catalog prices are read as CLP. */
+const STORE_CURRENCY = "CLP";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -218,7 +221,16 @@ export class CommerceService {
   async searchCatalog(merchantId: string, query: string, limit: number) {
     const merchant = this.sellingMerchant(merchantId);
     const variants = await this.directory.clientFor(merchant).searchVariants(query, limit);
-    return { merchantId: merchant.id, store: merchant.shopDomain, storeName: merchant.name, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price }, availability: availability(variant, 1) })) };
+    return { merchantId: merchant.id, store: merchant.shopDomain, storeName: merchant.name, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price, ...this.priceContext(variant.price) }, availability: availability(variant, 1) })) };
+  }
+
+  /**
+   * What a bare catalog price means: the store's currency and its estimate in USDC at the configured
+   * rate. Without it an agent can read "10000" as 10,000 USDC. The quote, not this estimate, fixes the amount.
+   */
+  private priceContext(price: string) {
+    const amount = Number(price);
+    return { currency: STORE_CURRENCY, estimatedUsdc: Number.isFinite(amount) ? (amount * this.config.usdcPerClp).toFixed(2) : null };
   }
 
   async checkAvailability(merchantId: string, variantId: string, quantity: number) {
@@ -244,6 +256,8 @@ export class CommerceService {
     const draft = await shopify.createDraftOrder({
       items: input.items, email: input.email, shippingAddress: input.shippingAddress,
       quoteId,
+      // A testnet purchase still creates a real Shopify order: mark it so nobody ships it.
+      test: merchant.network !== PUBNET,
       shippingLine: shippingAmount > 0 ? { title: this.config.shippingTitle ?? "Despacho Setareh", price: shippingAmount } : undefined,
     });
     const totalShopify = Number(draft.totalPrice);
@@ -478,7 +492,7 @@ export class CommerceService {
     return { verifiedAt: payment.verified_at ?? null, verdict: detail.verdict ?? "unchecked", reason: detail.reason, ledger: detail.ledger, sources: { rpc: detail.rpc ?? null, horizon: detail.horizon ?? null }, checkedAt: detail.checkedAt };
   }
 
-  private presentQuote(quote: QuoteRecord, draftName: string) { return { quoteId: quote.id, merchantId: quote.merchantId, status: quote.status, shopifyDraftOrder: { id: quote.shopifyDraftOrderId, name: draftName, currency: quote.currencyShopify, shipping: { title: this.config.shippingTitle ?? "Despacho Setareh", amount: (this.config.shippingFlatClp ?? 0).toFixed(2) }, total: quote.totalShopify }, payment: { network: quote.network, asset: quote.currencyPayment, amount: quote.totalUsdc, valueNotice: valueNotice(asNetwork(quote.network)), payTo: this.recipientFor(quote), expiresAt: quote.expiresAt }, exchangeRate: { shopifyPerUsdc: quote.fxRate, source: quote.fxSource }, disclosure: "The USDC amount is fixed only until the quote expires. Ask for explicit confirmation before payment." }; }
+  private presentQuote(quote: QuoteRecord, draftName: string) { return { quoteId: quote.id, merchantId: quote.merchantId, status: quote.status, shopifyDraftOrder: { id: quote.shopifyDraftOrderId, name: draftName, currency: quote.currencyShopify, shipping: { title: this.config.shippingTitle ?? "Despacho Setareh", amount: (this.config.shippingFlatClp ?? 0).toFixed(2) }, total: quote.totalShopify }, payment: { network: quote.network, asset: quote.currencyPayment, amount: quote.totalUsdc, valueNotice: valueNotice(asNetwork(quote.network)), payTo: this.recipientFor(quote), expiresAt: quote.expiresAt }, exchangeRate: { shopifyPerUsdc: quote.fxRate, source: quote.fxSource }, disclosure: "The USDC amount is fixed only until the quote expires. Ask for explicit confirmation before payment.", meaning: `El monto en USDC queda fijo sólo hasta que la cotización venza (${this.config.quoteTtlMinutes} minutos). Pide una confirmación explícita antes de pagar.` }; }
   private presentOrder(order: { id: string; quoteId: string; shopifyOrderId: string; shopifyOrderName: string; status: string }) { const payment = this.db.getPayment(order.quoteId); return { status: order.status, quoteId: order.quoteId, orderId: order.id, shopifyOrder: { id: order.shopifyOrderId, name: order.shopifyOrderName }, payment: payment ? { network: payment.network, asset: payment.asset, transactionHash: payment.stellar_transaction_hash } : null }; }
 
   private assertSettlementMatchesQuote(quote: QuoteRecord, payload: unknown) {

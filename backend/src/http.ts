@@ -65,6 +65,24 @@ function facilitatorFor(endpoints: NetworkEndpoints) {
 const UUID_SEGMENT = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi;
 
 /** Request path with identifiers collapsed, so routes aggregate and no free-form path text is logged. */
+/**
+ * The same refusal in plain Spanish, next to the English `message` that clients match on. The
+ * people who read these answers (and the evidence files made from them) are not developers.
+ */
+export function errorMeaning(status: number, message: string): string | undefined {
+  if (status === 500) return "Ocurrió un error interno. Antes de reintentar, consulta el estado de la compra con el mismo quoteId.";
+  if (/^Quote expired/i.test(message)) return "La cotización venció. No se cobró nada: pide una cotización nueva para comprar.";
+  const notPayable = /^Quote is not payable in status (\w+)/i.exec(message);
+  if (notPayable) {
+    return notPayable[1] === "created"
+      ? "Esta cotización ya fue pagada y su orden está creada. No se cobra dos veces: el segundo intento se rechaza antes de firmar nada."
+      : `Esta cotización no se puede pagar en su estado actual (${notPayable[1]}). No se cobró nada con este intento: consulta el estado de la compra.`;
+  }
+  if (/not available for the requested quantity/i.test(message)) return "El producto no está disponible en la cantidad pedida. No se creó ninguna cotización.";
+  if (/not found/i.test(message)) return "No se encontró lo que se pidió. Revisa el identificador.";
+  return undefined;
+}
+
 function routeLabel(path: string) {
   return path.replace(UUID_SEGMENT, "/:id").split("/").map((segment) => (segment.length > 40 || segment.includes("%") ? ":param" : segment)).join("/");
 }
@@ -403,7 +421,8 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
     log(status === 500 ? "error" : "info", "http.error", { httpStatus: status, message: status === 400 ? "invalid_request" : message });
     // A 500 may carry upstream text (Shopify, facilitator) that echoes buyer data; the redacted log keeps it.
     const publicMessage = status === 500 ? "Internal error. Check the quote with get_order_status before retrying." : message;
-    response.status(status).json({ error: { code: status === 500 ? "internal_error" : "request_rejected", message: publicMessage } });
+    const meaning = errorMeaning(status, message);
+    response.status(status).json({ error: { code: status === 500 ? "internal_error" : "request_rejected", message: publicMessage, ...(meaning ? { meaning } : {}) } });
   };
   app.use(errors);
   return app;

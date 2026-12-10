@@ -135,10 +135,10 @@ Una confirmación se interpreta en contexto del último quote activo: respuestas
 Para comprar en una tienda conectada a Setareh desde tu propia máquina no hace falta clonar este repositorio. Con Node.js 22 o superior y Claude Code instalados:
 
 ```sh
-npx -y setareh-agent@0.3.3 init
+npx -y setareh-agent@0.3.4 init
 ```
 
-`init` crea una wallet Stellar testnet en tu computador (la clave secreta queda en `~/.setareh/agent.env` y no se imprime), guarda tu clave de agente, consigue XLM y USDC de prueba y registra el servidor MCP del lado comprador en Claude Code con la versión fija. `npx -y setareh-agent@0.3.3 check` revisa todo sin firmar nada. En Windows, desde PowerShell, usa `npx.cmd`. La guía para personas evaluadoras está en [Reproducir el piloto](Docs/agentes/reproducir-el-piloto.md) y el paquete en [`packages/agent`](packages/agent/README.md).
+`init` crea una wallet Stellar testnet en tu computador (la clave secreta queda en `~/.setareh/agent.env` y no se imprime), guarda tu clave de agente, consigue XLM y USDC de prueba y registra el servidor MCP del lado comprador en Claude Code con la versión fija. `npx -y setareh-agent@0.3.4 check` revisa todo sin firmar nada. En Windows, desde PowerShell, usa `npx.cmd`. La guía para personas evaluadoras está en [Reproducir el piloto](Docs/agentes/reproducir-el-piloto.md) y el paquete en [`packages/agent`](packages/agent/README.md).
 
 ### Operar el servicio: requisitos
 

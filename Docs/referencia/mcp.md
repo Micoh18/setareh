@@ -26,8 +26,10 @@ Busca variantes activas en Shopify; no cobra, no reserva stock.
 { "merchantId": "mi-tienda", "query": "tortuga", "limit": 10 }
 ```
 
-Devuelve productos, variantes, precio, SKU cuando existe y una evaluación de
-disponibilidad. `limit` acepta de 1 a 25.
+Devuelve productos, variantes, SKU cuando existe y una evaluación de
+disponibilidad. El precio viene en la moneda de la tienda (`price` y
+`currency`) junto con `estimatedUsdc`, una estimación al tipo de cambio
+configurado; el monto que se paga lo fija el quote. `limit` acepta de 1 a 25.
 
 ## `check_availability`
 
@@ -111,7 +113,7 @@ devuelve la clave secreta al agente.
 Se distribuye como el paquete npm `setareh-agent`, con versión fija:
 
 ```sh
-npx -y setareh-agent@0.3.3 init
+npx -y setareh-agent@0.3.4 init
 ```
 
 `init` genera la wallet testnet en la máquina (la clave secreta queda en
@@ -129,11 +131,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "setareh-agent@0.3.3", "mcp"]
+args = ["-y", "setareh-agent@0.3.4", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"setareh-agent@0.3.3", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"setareh-agent@0.3.4", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 

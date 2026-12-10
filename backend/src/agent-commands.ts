@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { AGENT_PACKAGE_NAME, agentVersion, npxCommand } from "./agent-package.js";
 import { startAgentMcp } from "./agent-mcp.js";
 import { horizonLedger, runInit, systemClaude, formatReport } from "./agent-setup.js";
@@ -31,12 +32,21 @@ function option(args: string[], name: string) {
 }
 
 /** One readline for the whole run: questions and "press Enter to skip" share stdin. */
-function terminal() {
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
+export function terminal(input: NodeJS.ReadableStream = process.stdin, screen: NodeJS.WritableStream = process.stdout, isTerminal = Boolean(process.stdin.isTTY)) {
+  // readline echoes what is typed through its output stream; while a secret is being pasted that
+  // stream drops everything, so an agent key never shows on a shared screen or a recording.
+  let muted = false;
+  const output = new Writable({ write(chunk, encoding, done) { if (!muted) screen.write(chunk, encoding); done(); } });
+  const rl = createInterface({ input, output, terminal: isTerminal });
   const lines: Array<(line: string) => void> = [];
   rl.on("line", (line) => lines.shift()?.(line));
   return {
-    ask: (question: string) => new Promise<string>((resolve) => { process.stdout.write(question); lines.push(resolve); }),
+    ask: (question: string) => new Promise<string>((resolve) => { screen.write(question); lines.push(resolve); }),
+    askSecret: (question: string) => new Promise<string>((resolve) => {
+      screen.write(question);
+      muted = true;
+      lines.push((line) => { muted = false; screen.write("\n"); resolve(line); });
+    }),
     waitForEnter: () => {
       let listener: ((line: string) => void) | undefined;
       const pressed = new Promise<void>((resolve) => { listener = () => resolve(); lines.push(listener); });
@@ -63,6 +73,7 @@ async function init(args: string[]) {
       claude: systemClaude(),
       out: (line) => process.stdout.write(`${line}\n`),
       ask: io?.ask ?? (async () => ""),
+      askSecret: io?.askSecret,
       waitForEnter: io?.waitForEnter ?? (() => ({ pressed: new Promise<void>(() => undefined), cancel: () => undefined })),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });

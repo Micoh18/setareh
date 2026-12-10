@@ -6,10 +6,22 @@ export type ShopifyLineItem = { variantId: string; quantity: number };
 export type ShopifyVariant = { id: string; title: string; sku: string | null; price: string; inventoryQuantity: number | null; inventoryPolicy: "CONTINUE" | "DENY"; availableForSale: boolean; product: { id: string; title: string; handle: string; status: string; featuredMedia?: { preview?: { image?: { url: string } } } | null } };
 export type ShopifyDraft = { id: string; name: string; invoiceUrl: string | null; status: string; totalPrice: string; currencyCode: string };
 
-export function quoteTags(quoteId: string): string[] {
+/** Tag on every draft and order paid with testnet USDC, so the store can filter them out of real sales. */
+export const TEST_ORDER_TAG = "setareh-prueba";
+
+export function quoteTags(quoteId: string, test = false): string[] {
   // Shopify limits individual tags to 40 characters. The complete quote ID is
   // still stored in the note and custom attribute for reconciliation.
-  return ["setareh", `q:${quoteId}`];
+  return ["setareh", `q:${quoteId}`, ...(test ? [TEST_ORDER_TAG] : [])];
+}
+
+/**
+ * The note the store owner reads on the draft and, once completed, on the order. A testnet purchase
+ * creates a real Shopify order that looks paid, so the note opens by saying it is a test and must not ship.
+ */
+export function quoteNote(quoteId: string, test = false) {
+  const base = `Setareh quote ${quoteId}. Payment must settle through Stellar x402 before completion.`;
+  return test ? `PRUEBA · NO DESPACHAR. Compra de prueba pagada con USDC de testnet, sin valor. ${base}` : base;
 }
 
 type GraphQlResponse<T> = { data?: T; errors?: Array<{ message: string; extensions?: { code?: string } }> };
@@ -92,10 +104,10 @@ export class ShopifyClient {
     return payload.access_scopes.flatMap((scope) => scope.handle ? [scope.handle] : []);
   }
 
-  async createDraftOrder(input: { items: ShopifyLineItem[]; email: string; shippingAddress: ShopifyAddress; quoteId: string; shippingLine?: { title: string; price: number } }): Promise<ShopifyDraft> {
+  async createDraftOrder(input: { items: ShopifyLineItem[]; email: string; shippingAddress: ShopifyAddress; quoteId: string; shippingLine?: { title: string; price: number }; test?: boolean }): Promise<ShopifyDraft> {
     const data = await this.graphql<{ draftOrderCreate: { draftOrder: ShopifyDraft | null; userErrors: ShopifyUserError[] } }>(
       `mutation CreateDraft($input: DraftOrderInput!) { draftOrderCreate(input: $input) { draftOrder { id name invoiceUrl status totalPrice currencyCode } userErrors { field message } } }`,
-      { input: { email: input.email, lineItems: input.items, shippingAddress: input.shippingAddress, shippingLine: input.shippingLine, tags: quoteTags(input.quoteId), note: `Setareh quote ${input.quoteId}. Payment must settle through Stellar x402 before completion.`, customAttributes: [{ key: "setareh_quote_id", value: input.quoteId }] } },
+      { input: { email: input.email, lineItems: input.items, shippingAddress: input.shippingAddress, shippingLine: input.shippingLine, tags: quoteTags(input.quoteId, input.test), note: quoteNote(input.quoteId, input.test), customAttributes: [{ key: "setareh_quote_id", value: input.quoteId }] } },
     );
     assertNoUserErrors(data.draftOrderCreate.userErrors, "Unable to create Shopify draft order");
     if (!data.draftOrderCreate.draftOrder) throw new Error("Shopify did not return a draft order.");

@@ -30,8 +30,10 @@ test("an MCP client discovers Setareh tools and searches the Shopify catalog", a
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), ["check_availability", "create_quote", "get_order_status", "pay_and_place_order", "search_catalog"]);
     const response = await client.callTool({ name: "search_catalog", arguments: { merchantId: "micohstore", query: "lila", limit: 1 } });
-    const catalog = response.structuredContent as { products: Array<{ product: { title: string } }> };
+    const catalog = response.structuredContent as { products: Array<{ product: { title: string }; variant: { price: string; currency: string; estimatedUsdc: string } }> };
     assert.equal(catalog.products[0]?.product.title, "Regalo lila");
+    assert.equal(catalog.products[0]?.variant.currency, "CLP", "a bare price says which currency it is in");
+    assert.match(catalog.products[0]?.variant.estimatedUsdc ?? "", /^\d+\.\d{2}$/, "and its estimate in USDC");
   } finally {
     await client.close();
     await server.close();

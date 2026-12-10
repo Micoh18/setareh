@@ -8,7 +8,7 @@ import { CommerceService } from "./commerce.js";
 import type { SetarehConfig } from "./config.js";
 import { confirmingChain } from "./chain-double.test-support.js";
 import { SetarehDatabase } from "./db.js";
-import { createHttpApp } from "./http.js";
+import { createHttpApp, errorMeaning } from "./http.js";
 
 const merchantAddress = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
@@ -136,4 +136,12 @@ test("an explicit facilitator rejection marks the submitted quote as payment_fai
     database.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("refusals carry a plain Spanish meaning next to the English message", () => {
+  assert.match(errorMeaning(409, "Quote is not payable in status created.") ?? "", /ya fue pagada.*No se cobra dos veces/);
+  assert.match(errorMeaning(409, "Quote is not payable in status manual_review.") ?? "", /manual_review/);
+  assert.match(errorMeaning(409, "Quote expired. Create a new quote before paying.") ?? "", /venció\. No se cobró nada/);
+  assert.match(errorMeaning(500, "anything upstream") ?? "", /consulta el estado/);
+  assert.equal(errorMeaning(409, "Some other refusal."), undefined);
 });
