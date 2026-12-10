@@ -399,9 +399,12 @@ límites** (el límite está escrito en el ítem) o **no se cumple**.
   (cotizar y pagar exigen tienda activa); `placePaidOrder` usa la tienda sin
   exigir que esté activa.
 - **Pruebas.** `shopify-oauth.test.ts`: "HTTP install, callback and uninstall
-  webhook routes" comprueba que la tienda desinstalada queda `disabled`. Sin
-  prueba automática de que un quote sin pagar de una tienda deshabilitada ya
-  no puede pagarse, ni de que un pago en vuelo termina.
+  webhook routes" comprueba que la tienda desinstalada queda `disabled`.
+  Desde el 2026-12-10, `isolation.test.ts`: "P8: a store disabled after
+  quoting cannot be paid (409), nothing settles and the other store keeps
+  selling" comprueba que un quote sin pagar de una tienda detenida responde
+  `409` `merchant_not_enabled`, sin llamar al facilitador y sin orden. Sigue
+  sin prueba automática de que un pago en vuelo termina.
 - **Reproducir.** Leer `sellingMerchant` y `getPayableQuote`. En una copia
   local: crear un quote, `npm run merchant -- disable <merchantId>` y pagarlo;
   responde `409` `merchant_not_enabled`.

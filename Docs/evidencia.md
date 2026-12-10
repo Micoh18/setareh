@@ -257,7 +257,8 @@ todavía con una persona externa**: las repeticiones se hicieron con `0.3.2`.
 ### Lo que no se cumplió o queda abierto
 
 - No hubo canario en la red principal: el revisor externo no aprobó el flujo
-  de pago. Queda el [plan de corrección](/seguridad/revision-d4/#plan-de-corrección).
+  de pago. Queda el [plan de corrección](/seguridad/revision-d4/#plan-de-corrección)
+  y una [segunda revisión corta](/seguridad/revision-p2/), pendiente.
 - La demo en vivo en un evento del capítulo no se había realizado al 9 de
   diciembre.
 - La conciliación automática de un pago dudoso no se ha visto en producción.
