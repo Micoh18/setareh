@@ -1212,7 +1212,9 @@ Estas transacciones son liquidaciones internas de referencia ejecutadas en
 `stellar:testnet` durante el desarrollo de Setareh. Permiten comprobar que el
 flujo técnico produjo transacciones exitosas en Stellar. **No** acreditan un
 piloto independiente, una venta comercial, fulfillment de una orden ni uso en
-mainnet.
+mainnet. Desde el sprint de noviembre hay además compras hechas por personas
+ajenas al proyecto desde su propio computador; siguen siendo en testnet, sin
+dinero real y sin despacho.
 
 No se publican IDs de quotes, direcciones, datos de la tienda, compradores,
 productos ni receipts crudos. Esa separación permite hacer verificable la
@@ -1229,6 +1231,14 @@ liquidación sin exponer información operativa o personal.
 | 2026-11-05 02:18:00 | USDC testnet · 4.0000000 | [`641805…36c6eb`](https://horizon-testnet.stellar.org/transactions/6418057b75cbf85fa0058fe81a902e4cf018805958c06b128c9e1c4a9936c6eb) | 5,564,288 |
 | 2026-11-06 21:07:16 | USDC testnet · 8.0000000 | [`917dbf…d007cec`](https://horizon-testnet.stellar.org/transactions/917dbf9b448f93bcfa8cd690979523731efbb4477a05f7f3bcc453163d007cec) | 5,595,119 |
 | 2026-11-08 13:40:57 | USDC testnet · 4.0000000 | [`374e3b…606736`](https://horizon-testnet.stellar.org/transactions/374e3b35329bf6362eb4284fde4b0dd30bdf61b735bf9de053232fb4a1606736) | 5,624,323 |
+| 2026-11-20 18:24:15 | USDC testnet · 4.0000000 | [`a777b8…6bf90e`](https://horizon-testnet.stellar.org/transactions/a777b8f12e3fd19beeacb5877ae4767e76b7cf6e35ddee891f351320e06bf90e) | 5,835,083 |
+| 2026-11-22 19:08:11 | USDC testnet · 10.0000000 | [`5dbbf4…849d54`](https://horizon-testnet.stellar.org/transactions/5dbbf48b1e3a242f54a1086216f4f3190b0b9a2c7469943fe781e27bc1849d54) | 5,870,170 |
+| 2026-11-25 00:52:57 | USDC testnet · 10.0000000 | [`24cc80…c78e9e`](https://horizon-testnet.stellar.org/transactions/24cc803a7ee352d414bf08b09a8861c414b01540e4dc45e768604305f2c78e9e) | 5,908,867 |
+| 2026-11-25 03:36:03 | USDC testnet · 10.0000000 | [`68d70c…375bc1`](https://horizon-testnet.stellar.org/transactions/68d70c085ae8a563dfebff1673810143eaa699db947e080269aa110471375bc1) | 5,910,824 |
+| 2026-12-02 23:50:42 | USDC testnet · 10.0000000 | [`60d2eb…2f9970`](https://horizon-testnet.stellar.org/transactions/60d2ebd2393e1c1c5b1a714bb0038b1db784f1caff455c1677a7995ac42f9970) | 6,046,359 |
+| 2026-12-03 14:46:32 | USDC testnet · 10.0000000 | [`acc4d8…5bdbf9`](https://horizon-testnet.stellar.org/transactions/acc4d8e5b7a57eef1f4654858d708fdb6b06065bf8a8a0612b70b2862a5bdbf9) | 6,057,109 |
+| 2026-12-09 00:07:00 | USDC testnet · 10.0000000 | [`faf37f…f70738`](https://horizon-testnet.stellar.org/transactions/faf37f3f2dfbbc72872b64a14471c2f9b953db7aea6294689a9e48e4c4f70738) | 6,150,234 |
+| 2026-12-09 00:42:30 | USDC testnet · 10.0000000 | [`ccda6e…355e30`](https://horizon-testnet.stellar.org/transactions/ccda6ef335196816f658622fcb80cb0fbe326be0ba1020e43182ec2020355e30) | 6,150,660 |
 
 Las de octubre 26 y 27 se ejecutaron contra el entorno publicado
 (`api.setareh.site`) con el código de la semana 2, cada una seguida de un
@@ -1242,7 +1252,9 @@ una instancia local conectada a la misma tienda y a la misma red (orden
 es la compra de humo de la semana 4, hecha contra el entorno publicado justo
 después de que la persona dueña de la tienda reinstalara la app desde su
 propia sesión (orden `#1007`, conciliada contra la red tras otro `504` del
-facilitador, seguida de un reintento rechazado con `409`). Todas
+facilitador, seguida de un reintento rechazado con `409`). Las ocho
+transacciones desde el 20 de noviembre son del sprint de noviembre y se
+explican en [Sprint de noviembre](#sprint-de-noviembre). Todas
 las trazas deben mostrar `successful: true` en Horizon. Stellar testnet puede
 reiniciarse o borrar historial; esta página no debe interpretarse como
 evidencia duradera de fondos reales.
@@ -1356,7 +1368,114 @@ insuficiente antes de intentar pagar; y el facilitador público volvió a no
 responder con la transacción ya enviada, por lo que la conciliación manual
 sigue siendo parte del flujo.
 
-## Reporte final del sprint
+## Sprint de noviembre
+
+Segundo sprint (16 de noviembre al 11 de diciembre de 2026). Todo es **tienda
+real, pago en USDC de testnet**: no hubo ningún pago en la red principal.
+Estado al 9 de diciembre de 2026. Los ocho hashes se consultaron ese día en
+Horizon: los ocho responden `successful: true` con el monto y el ledger de la
+[tabla de transacciones](#transacciones-stellar-testnet).
+
+### Entregables, uno por uno
+
+| Entregable | Qué se comprometió | Estado | Evidencia | Lo que no se logró |
+| --- | --- | --- | --- | --- |
+| D1 · Liquidación sin operador | Ninguna orden sin un hash verificado en Stellar RPC y en Horizon; conciliación automática de un pago dudoso en 5 minutos o menos; pruebas F14 a F17 en CI | Entregado el 20 de noviembre | [PR #28](https://github.com/Micoh18/setareh/pull/28); orden `#1009` (`a777b8…6bf90e`) con RPC y Horizon en el mismo ledger; [Estados y recuperación](/operaciones/estados-y-recuperacion/) | La conciliación automática sólo está demostrada con un `504` simulado en CI (prueba F14). En producción el facilitador respondió bien en todas las compras del sprint, así que no hay un registro real |
+| D2 · Varias tiendas y agentes identificados | Seis pruebas de aislamiento en CI; dos tiendas activas; un hash y una orden por tienda | Entregado el 25 de noviembre | [PR #30](https://github.com/Micoh18/setareh/pull/30) y [#31](https://github.com/Micoh18/setareh/pull/31); tienda piloto, orden `#1011` (`24cc80…c78e9e`); segunda tienda, orden `#1001` (`68d70c…375bc1`), cada una pagada a su propia dirección | — |
+| D3 · Instalador de un paso | Paquete en npm con versión fija; dos personas evaluadoras instalan en 10 minutos o menos desde su propia máquina, cada una con un hash y un reintento `409` | Entregado. Paquete publicado el 1 de diciembre; repeticiones el 8 de diciembre | [PR #34](https://github.com/Micoh18/setareh/pull/34); [paquete `setareh-agent`](https://www.npmjs.com/package/setareh-agent); [Repeticiones del instalador](#repeticiones-del-instalador) | Las dos tuvieron errores de `PATH` al empezar, y una llegó con 36 segundos de margen |
+| D4 · Compra canaria en la red principal | Checklist público; informe público de un revisor ajeno; tres pagos en `stellar:pubnet` con tope, o un plan de corrección publicado; kill-switch probado y documentado antes | **Sin canario.** Checklist e informe publicados; veredicto del revisor: no aprobado; plan de corrección publicado | [Checklist](/seguridad/#checklist-de-revisión-del-flujo-de-pago); [informe y respuesta](/seguridad/revision-d4/); [plan de corrección](/seguridad/revision-d4/#plan-de-corrección); [Red y kill-switch](/operaciones/red-y-kill-switch/) | Ningún pago en la red principal. El kill-switch y los topes de 5 USDC por orden y 20 por día están probados con dobles de red, nunca contra `stellar:pubnet` |
+
+### Compras del sprint
+
+| Orden | Fecha | Quién compró | Qué muestra |
+| --- | --- | --- | --- |
+| `#1009` | 20 nov | Equipo, contra el servicio público | Primera orden creada por lo que dice la red: verificación en RPC y Horizon. Reintento `409` |
+| `#1010` | 22 nov | Equipo, hablándole al agente | Compra completa por conversación. Reintento `409` |
+| `#1011` | 25 nov | Equipo, con clave de agente | Tienda piloto con claves de agente activas; `401` al usar la clave en otra tienda. Reintento `409` |
+| `#1001` (segunda tienda) | 25 nov | Equipo, con clave de agente | Segunda tienda, configurada por su dueña desde su propia sesión, cobrando en su propia dirección. Reintento `409` |
+| `#1013` | 2 dic | Equipo | Instalación desde cero con el paquete publicado y una wallet nueva. Reintento `409` |
+| `#1014` | 3 dic | Revisor externo | Compra de prueba hecha durante la revisión del flujo de pago. Reintento `409` |
+| `#1015` | 8 dic (00:07 UTC del 9) | Persona evaluadora 1 | Repetición cronometrada desde su propio computador. Reintento `409` |
+| `#1016` | 8 dic (00:42 UTC del 9) | Persona evaluadora 2 | Repetición cronometrada desde su propio computador. Reintento `409` |
+
+### Repeticiones del instalador
+
+Dos personas ajenas al proyecto instalaron el agente comprador y compraron
+desde su propio computador el 8 de diciembre de 2026, cada una con su propia
+wallet de prueba, creada por el instalador en su máquina. El equipo miró por
+videollamada y tomó el tiempo.
+
+**Qué mide el reloj:** arranca al pulsar Enter en `npx … setareh-agent init` y
+se detiene cuando el agente responde que todo está listo. Node.js, Git y
+Claude Code se pidieron instalados de antemano y no entran en el tiempo; la
+compra y el reintento tampoco.
+
+| | Persona evaluadora 1 | Persona evaluadora 2 |
+| --- | --- | --- |
+| Sistema | Windows, Node 24 | Windows, Node 24 |
+| Versión del agente | `0.3.2` | `0.3.2` |
+| Instalación | **9 min 24 s** | **7 min 32 s** |
+| Orden | `#1015`, 10 USDC de testnet | `#1016`, 10 USDC de testnet |
+| Transacción | [`faf37f…f70738`](https://horizon-testnet.stellar.org/transactions/faf37f3f2dfbbc72872b64a14471c2f9b953db7aea6294689a9e48e4c4f70738) | [`ccda6e…355e30`](https://horizon-testnet.stellar.org/transactions/ccda6ef335196816f658622fcb80cb0fbe326be0ba1020e43182ec2020355e30) |
+| Quién pagó, según la red | 10 USDC desde su wallet a la dirección de la tienda | 10 USDC desde su wallet a la dirección de la tienda |
+| Verificación del servicio | RPC y Horizon en el mismo ledger | RPC y Horizon en el mismo ledger |
+| Reintento de la misma cotización | `409` antes de firmar; misma orden y mismo hash | `409` antes de firmar; misma orden y mismo hash |
+
+Las dos confirmaron por escrito que no implementan Setareh ni administran las
+tiendas del piloto. Una declaró un interés: quiere sumar su propia tienda a
+Setareh más adelante.
+
+Límites de esta evidencia: los tiempos los tomó el equipo con reloj durante
+la llamada y no hay una hoja con el detalle paso a paso; no se publican
+capturas de pantalla; y la orden en el administrador de Shopify no se
+adjunta.
+
+**Lo que falló, con sus palabras resumidas:**
+
+- **El programa no reconocía el `PATH`.** Las dos tuvieron errores al empezar
+  y una se apoyó en Claude para resolverlo, con el reloj corriendo. El
+  instalador registraba el agente como `cmd /c npx …`, que depende del `PATH`
+  cada vez que Claude Code lo arranca.
+- **Un error de conexión al pagar.** A la persona evaluadora 2 la llamada de
+  pago le devolvió sólo `fetch failed`, aunque el pago se había liquidado y
+  la orden `#1016` estaba creada. El agente consultó el estado y no volvió a
+  pagar, pero ella pensó que había fallado. La causa del corte no está
+  identificada.
+- **La cuenta que muestra Horizon no es la del comprador.** La transacción
+  sale de la cuenta del facilitador, que la envía y paga la comisión; los
+  USDC salen de la wallet de quien compra. Confundió a una de las dos.
+- **Demasiado texto técnico.** Una pidió "un resumen simple de si se pagó y
+  el número de orden".
+
+**Qué se corrigió después, el 9 de diciembre** ([PR #39](https://github.com/Micoh18/setareh/pull/39)
+y [#40](https://github.com/Micoh18/setareh/pull/40), agente `0.3.4`): el
+agente se registra con rutas absolutas y arranca sin depender del `PATH`; un
+pago con la conexión cortada responde que el cobro pudo haber ocurrido y que
+no hay que pagar de nuevo; el agente da primero un resumen simple; la guía y
+el agente explican la cuenta del facilitador; la clave de agente ya no se ve
+al pegarla; las órdenes de testnet llevan la etiqueta `setareh-prueba` y la
+nota "PRUEBA · NO DESPACHAR". **Ninguna de estas correcciones está probada
+todavía con una persona externa**: las repeticiones se hicieron con `0.3.2`.
+
+### Lo que no se cumplió o queda abierto
+
+- No hubo canario en la red principal: el revisor externo no aprobó el flujo
+  de pago. Queda el [plan de corrección](/seguridad/revision-d4/#plan-de-corrección).
+- La demo en vivo en un evento del capítulo no se había realizado al 9 de
+  diciembre.
+- La conciliación automática de un pago dudoso no se ha visto en producción.
+- La instalación sigue exigiendo tres programas y una cuenta de pago de
+  Claude; es la barrera más alta para quien quiere probar.
+- Una tienda, después de activarse, no tiene dónde ver sus ventas por este
+  canal, sus topes ni pausarse sola.
+
+### Pruebas y código
+
+139 pruebas automatizadas en `backend/src/*.test.ts` al 9 de diciembre (70 al
+cierre de octubre). La CI corre en cada PR; los del sprint van del
+[#28](https://github.com/Micoh18/setareh/pull/28) al [#40](https://github.com/Micoh18/setareh/pull/40).
+
+## Reporte final del sprint de octubre
 
 Cierre del sprint Instawards (19 de octubre a 13 de noviembre de 2026). Cada
 fila enlaza la evidencia pública que la sostiene; lo que no está demostrado se
@@ -3515,3 +3634,29 @@ y por reproducir P2 en vez de darlo por bueno.
 Con este veredicto no hay canario en `stellar:pubnet`. Para pedirlo de nuevo
 hace falta que alguien externo revise la corrección de P2 sobre un commit que
 la contenga.
+
+## Plan de corrección
+
+Publicado el 2026-12-09. Con el veredicto "no aprobado" no se hace ningún
+pago en `stellar:pubnet`. Este plan dice qué se corrige, en qué orden y para
+cuándo, y qué tiene que pasar antes de volver a pedir el canario. Las fechas
+son compromisos del equipo; si una se mueve, se anota aquí con el motivo.
+
+| # | Qué | Bloquea la red principal | Fecha comprometida | Cómo se comprueba |
+| --- | --- | --- | --- | --- |
+| 1 | P8: prueba automática de que una tienda deshabilitada no paga una cotización ya creada | Sí | 2026-12-18 | Prueba con nombre en CI |
+| 2 | P1 y P2: comprobar que la transferencia verificada es posterior a la cotización y que quien paga es quien firmó el pago | Sí | 2027-01-15 | Prueba con una transferencia del monto exacto que nunca pasó por Setareh: la cotización queda en `manual_review`, sin orden |
+| 3 | P3 y P13: congelar la dirección de cobro en la cotización | Sí | 2027-01-15 | Prueba que cambia la dirección de la tienda entre cotizar y pagar |
+| 4 | P6: volver a evaluar el tope diario al pagar y no dejar un borrador huérfano si el total real supera el estimado | Sí | 2027-01-22 | Pruebas con dos pagos simultáneos al límite y con un total mayor al estimado |
+| 5 | P9: que el paso a `manual_review` pase por una transición registrada | No | 2027-01-22 | El paso aparece en el historial de la cotización |
+| 6 | P15: `/health` con el estado actual de la red y aviso si RPC y Horizon van en versiones distintas | No | 2027-01-22 | Prueba con versiones distintas en las dos fuentes |
+| 7 | P12: claves de agente con vencimiento | No | 2027-01-29 | Prueba con una clave vencida: `401` |
+| 8 | Fallo intermitente de la primera corrida de `npm test` | No | 2027-01-29 | Identificar la causa o declarar que no se reprodujo en 20 corridas seguidas |
+| 9 | Segunda revisión externa, sobre un commit que contenga las correcciones 1 a 4 y la de P2, y su propio checklist | Sí | Pedirla a más tardar el 2027-02-05 | Informe publicado en esta página |
+| 10 | P7 y P16: kill-switch y topes ejecutados contra `stellar:pubnet` | Sí | Sólo después de un veredicto "aprobado" o "aprobado con observaciones" | Registro del kill-switch antes del primer pago |
+
+Ya corregido desde la revisión: P2 (un hash liquida un solo quote), la
+dependencia `ws` y el checklist desactualizado; ver la tabla de arriba.
+
+Mientras este plan no se complete, la tienda piloto y la segunda tienda se
+quedan en `stellar:testnet`, y el cerrojo de la red principal sigue cerrado.
