@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { availability, quoteTags, type ShopifyVariant } from "./shopify.js";
+import { availability, quoteNote, quoteTags, type ShopifyVariant } from "./shopify.js";
 
 function variant(overrides: Partial<ShopifyVariant> = {}): ShopifyVariant {
   return {
@@ -31,4 +31,13 @@ test("uses Shopify-safe operational tags for UUID quotes", () => {
   const tags = quoteTags("0c98f51e-e19f-4875-bf59-a49062dcf088");
   assert.deepEqual(tags, ["setareh", "q:0c98f51e-e19f-4875-bf59-a49062dcf088"]);
   assert.ok(tags.every((tag) => tag.length <= 40));
+});
+
+test("a testnet purchase is tagged and noted as a test that must not ship; a pubnet one is not", () => {
+  const id = "0c98f51e-e19f-4875-bf59-a49062dcf088";
+  assert.deepEqual(quoteTags(id, true), ["setareh", `q:${id}`, "setareh-prueba"]);
+  assert.ok(quoteTags(id, true).every((tag) => tag.length <= 40));
+  assert.match(quoteNote(id, true), /^PRUEBA · NO DESPACHAR\. .*USDC de testnet/);
+  assert.match(quoteNote(id, true), new RegExp(`Setareh quote ${id}`), "the quote id stays for reconciliation");
+  assert.doesNotMatch(quoteNote(id, false), /PRUEBA/);
 });
