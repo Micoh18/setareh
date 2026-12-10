@@ -127,3 +127,30 @@ y por reproducir P2 en vez de darlo por bueno.
 Con este veredicto no hay canario en `stellar:pubnet`. Para pedirlo de nuevo
 hace falta que alguien externo revise la corrección de P2 sobre un commit que
 la contenga.
+
+## Plan de corrección
+
+Publicado el 2026-12-09. Con el veredicto "no aprobado" no se hace ningún
+pago en `stellar:pubnet`. Este plan dice qué se corrige, en qué orden y para
+cuándo, y qué tiene que pasar antes de volver a pedir el canario. Las fechas
+son compromisos del equipo; si una se mueve, se anota aquí con el motivo.
+
+| # | Qué | Bloquea la red principal | Fecha comprometida | Cómo se comprueba |
+| --- | --- | --- | --- | --- |
+| 1 | P8: prueba automática de que una tienda deshabilitada no paga una cotización ya creada | Sí | 2026-12-18 | Prueba con nombre en CI |
+| 2 | P1 y P2: comprobar que la transferencia verificada es posterior a la cotización y que quien paga es quien firmó el pago | Sí | 2027-01-15 | Prueba con una transferencia del monto exacto que nunca pasó por Setareh: la cotización queda en `manual_review`, sin orden |
+| 3 | P3 y P13: congelar la dirección de cobro en la cotización | Sí | 2027-01-15 | Prueba que cambia la dirección de la tienda entre cotizar y pagar |
+| 4 | P6: volver a evaluar el tope diario al pagar y no dejar un borrador huérfano si el total real supera el estimado | Sí | 2027-01-22 | Pruebas con dos pagos simultáneos al límite y con un total mayor al estimado |
+| 5 | P9: que el paso a `manual_review` pase por una transición registrada | No | 2027-01-22 | El paso aparece en el historial de la cotización |
+| 6 | P15: `/health` con el estado actual de la red y aviso si RPC y Horizon van en versiones distintas | No | 2027-01-22 | Prueba con versiones distintas en las dos fuentes |
+| 7 | P12: claves de agente con vencimiento | No | 2027-01-29 | Prueba con una clave vencida: `401` |
+| 8 | Fallo intermitente de la primera corrida de `npm test` | No | 2027-01-29 | Identificar la causa o declarar que no se reprodujo en 20 corridas seguidas |
+| 9 | Segunda revisión externa, sobre un commit que contenga las correcciones 1 a 4 y la de P2, y su propio checklist | Sí | Pedirla a más tardar el 2027-02-05 | Informe publicado en esta página |
+| 10 | P7 y P16: kill-switch y topes ejecutados contra `stellar:pubnet` | Sí | Sólo después de un veredicto "aprobado" o "aprobado con observaciones" | Registro del kill-switch antes del primer pago |
+
+Ya corregido desde la revisión: P2 (un hash liquida un solo quote), la
+dependencia `ws` y el checklist desactualizado; ver la tabla de arriba.
+
+Mientras este plan no se complete, la tienda piloto y la segunda tienda se
+quedan en `stellar:testnet`, y el cerrojo de la red principal sigue cerrado.
+
