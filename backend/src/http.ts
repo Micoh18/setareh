@@ -223,7 +223,7 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       // Commercial names only (never the Shopify domain or the payout address) of the stores that can sell.
       stores: service.db.listMerchants().filter((merchant) => merchant.status === "active").map((merchant) => ({ name: merchant.name, network: merchant.network, selling: networkOpen(service.config, merchant.network).open })),
       settlement: { verification: "rpc+horizon", worker: service.config.settlementWorker?.enabled === false ? "off" : "on" },
-      protocol: protocol ? { known: protocol.known, rpc: protocol.rpc.protocolVersion, horizon: protocol.horizon.protocolVersion, supported: protocol.supported, checkedAt: protocol.checkedAt } : null,
+      protocol: protocol ? { known: protocol.known, rpc: protocol.rpc.protocolVersion, horizon: protocol.horizon.protocolVersion, supported: protocol.supported, consistent: protocol.consistent, checkedAt: protocol.checkedAt } : null,
       agentAuth,
     });
   });

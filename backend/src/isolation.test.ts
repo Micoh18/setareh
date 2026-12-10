@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Keypair } from "@stellar/stellar-sdk";
-import { issueAgentKey } from "./agent-keys.js";
+import { hashAgentKey, issueAgentKey } from "./agent-keys.js";
 import { confirmingChain } from "./chain-double.test-support.js";
 import { CommerceService } from "./commerce.js";
 import type { SetarehConfig } from "./config.js";
@@ -321,6 +321,28 @@ test("agent keys are stored as hashes and never written to the log", async () =>
     assert.equal(request?.agentKey, run.keyRecordA.prefix, "requests are attributed by the key's public prefix");
     assert.equal(run.database.getQuote(((run.database as any).db.prepare("SELECT id FROM quote").get() as { id: string }).id)?.agentKeyId, run.keyRecordA.id, "a quote remembers which agent created it");
   } finally { restore(); await run.close(); }
+});
+
+test("P12: a new agent key expires; an expired key answers 401 like a revoked one, and older keys without expiry keep working", async () => {
+  const run = await harness();
+  try {
+    assert.ok(run.keyRecordA.expiresAt, "a new key has an expiry");
+    const days = (new Date(run.keyRecordA.expiresAt!).getTime() - Date.now()) / (24 * 60 * 60_000);
+    assert.ok(days > 89 && days <= 90, "90 days by default");
+
+    const short = issueAgentKey(run.database, { merchantId: "tienda-a", label: "clave vencida", days: 1, now: new Date(Date.now() - 2 * 24 * 60 * 60_000) });
+    const expired = await run.quote(short.key);
+    assert.equal(expired.status, 401);
+    assert.equal(await errorCode(expired), "invalid_agent_key");
+
+    // A key from before expiry existed: no date, still valid.
+    const legacy = "sak_0a0b0c0d_" + "L".repeat(43);
+    run.database.createAgentKey({ id: "legacy-key", merchantId: "tienda-a", label: "anterior", prefix: "0a0b0c0d", keyHash: hashAgentKey(legacy) });
+    assert.equal((await run.quote(legacy)).status, 201);
+
+    assert.throws(() => issueAgentKey(run.database, { merchantId: "tienda-a", label: "x", days: 0 }), /between 1 and 366 days/);
+    assert.throws(() => issueAgentKey(run.database, { merchantId: "tienda-a", label: "x", days: 5_000 }), /between 1 and 366 days/);
+  } finally { await run.close(); }
 });
 
 test("the quote rate limit is per agent and survives a restart of the service", async () => {

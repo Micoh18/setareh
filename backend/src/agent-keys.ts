@@ -15,18 +15,28 @@ export function hashAgentKey(key: string) {
   return createHash("sha256").update(key, "utf8").digest("hex");
 }
 
-/** Creates a key for one store. The returned `key` is the only time the secret exists in clear text. */
-export function issueAgentKey(db: SetarehDatabase, input: { merchantId: string; label: string }): { key: string; record: AgentKeyRecord } {
+/** How long a new key works unless the operator says otherwise. A forgotten key stops opening the API by itself. */
+export const DEFAULT_AGENT_KEY_DAYS = 90;
+const MAX_AGENT_KEY_DAYS = 366;
+
+/**
+ * Creates a key for one store. The returned `key` is the only time the secret exists in clear text.
+ * It expires after `days` (90 by default, 366 at most); an expired key answers like a revoked one.
+ */
+export function issueAgentKey(db: SetarehDatabase, input: { merchantId: string; label: string; days?: number; now?: Date }): { key: string; record: AgentKeyRecord } {
+  const days = input.days ?? DEFAULT_AGENT_KEY_DAYS;
+  if (!Number.isInteger(days) || days < 1 || days > MAX_AGENT_KEY_DAYS) throw new Error(`An agent key lasts between 1 and ${MAX_AGENT_KEY_DAYS} days.`);
+  const expiresAt = new Date((input.now ?? new Date()).getTime() + days * 24 * 60 * 60_000).toISOString();
   if (!db.getMerchant(input.merchantId)) throw new Error(`Merchant ${input.merchantId} is not registered.`);
   const label = input.label.trim();
   if (!label || label.length > 80) throw new Error("An agent key needs a label of 1 to 80 characters saying who holds it.");
   const prefix = randomBytes(4).toString("hex");
   const key = `sak_${prefix}_${randomBytes(32).toString("base64url")}`;
-  const record = db.createAgentKey({ id: randomUUID(), merchantId: input.merchantId, label, prefix, keyHash: hashAgentKey(key) });
+  const record = db.createAgentKey({ id: randomUUID(), merchantId: input.merchantId, label, prefix, keyHash: hashAgentKey(key), expiresAt });
   return { key, record };
 }
 
-/** Resolves an `Authorization: Bearer sak_…` header to its active key. Malformed, unknown and revoked keys all answer undefined. */
+/** Resolves an `Authorization: Bearer sak_…` header to its active key. Malformed, unknown, revoked and expired keys all answer undefined. */
 export function authenticateAgentKey(db: SetarehDatabase, authorization: string | undefined): AgentKeyRecord | undefined {
   const match = /^Bearer\s+(\S+)$/i.exec(authorization?.trim() ?? "");
   if (!match || !AGENT_KEY_PATTERN.test(match[1])) return undefined;

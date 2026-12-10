@@ -89,7 +89,8 @@ export type MerchantRecord = {
   activatedAt: string | null;
 };
 
-export type AgentKeyRecord = { id: string; merchantId: string; label: string; prefix: string; createdAt: string; revokedAt: string | null; lastUsedAt: string | null };
+/** `expiresAt` null means the key does not expire: every key issued before expiry existed (review, P12). */
+export type AgentKeyRecord = { id: string; merchantId: string; label: string; prefix: string; createdAt: string; revokedAt: string | null; lastUsedAt: string | null; expiresAt: string | null };
 
 /** Statuses in which a quote's amount counts against the store's daily cap: paid, in flight, or held for a person. */
 const DAILY_CAP_COMMITTED: QuoteStatus[] = ["payment_submitted", "payment_settled", "creating_shopify_order", "created", "payment_unknown", "manual_review", "out_of_stock", "shopify_failed"];
@@ -218,6 +219,11 @@ export class SetarehDatabase {
     }
     if (!quoteColumns.some((column) => column.name === "personal_data_purged_at")) {
       this.db.exec("ALTER TABLE quote ADD COLUMN personal_data_purged_at TEXT");
+    }
+    const agentKeyColumns = this.db.prepare("PRAGMA table_info(agent_key)").all() as Array<{ name: string }>;
+    if (!agentKeyColumns.some((column) => column.name === "expires_at")) {
+      // Keys issued before this column keep working without an expiry; new ones get one.
+      this.db.exec("ALTER TABLE agent_key ADD COLUMN expires_at TEXT");
     }
     const paymentColumns = this.db.prepare("PRAGMA table_info(payment)").all() as Array<{ name: string }>;
     if (!paymentColumns.some((column) => column.name === "verified_at")) {
@@ -358,15 +364,16 @@ export class SetarehDatabase {
   }
 
   /** Stores only the hash of an agent key; the key itself is shown once by whoever created it. */
-  createAgentKey(input: { id: string; merchantId: string; label: string; prefix: string; keyHash: string }): AgentKeyRecord {
+  createAgentKey(input: { id: string; merchantId: string; label: string; prefix: string; keyHash: string; expiresAt?: string | null }): AgentKeyRecord {
     const createdAt = now();
-    this.db.prepare("INSERT INTO agent_key (id, merchant_id, label, prefix, key_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(input.id, input.merchantId, input.label, input.prefix, input.keyHash, createdAt);
-    return { id: input.id, merchantId: input.merchantId, label: input.label, prefix: input.prefix, createdAt, revokedAt: null, lastUsedAt: null };
+    const expiresAt = input.expiresAt ?? null;
+    this.db.prepare("INSERT INTO agent_key (id, merchant_id, label, prefix, key_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(input.id, input.merchantId, input.label, input.prefix, input.keyHash, createdAt, expiresAt);
+    return { id: input.id, merchantId: input.merchantId, label: input.label, prefix: input.prefix, createdAt, revokedAt: null, lastUsedAt: null, expiresAt };
   }
 
-  /** The active key with this hash, if any; revoked keys never match. */
-  findAgentKey(keyHash: string): AgentKeyRecord | undefined {
-    const row = this.db.prepare("SELECT * FROM agent_key WHERE key_hash = ? AND revoked_at IS NULL").get(keyHash) as Record<string, unknown> | undefined;
+  /** The active key with this hash, if any; revoked and expired keys never match. */
+  findAgentKey(keyHash: string, at = now()): AgentKeyRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM agent_key WHERE key_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)").get(keyHash, at) as Record<string, unknown> | undefined;
     return row ? this.agentKeyFromRow(row) : undefined;
   }
 
@@ -705,7 +712,7 @@ export class SetarehDatabase {
 
   private agentKeyFromRow(row: Record<string, unknown>): AgentKeyRecord {
     const text = (value: unknown) => (value === null || value === undefined ? null : String(value));
-    return { id: String(row.id), merchantId: String(row.merchant_id), label: String(row.label), prefix: String(row.prefix), createdAt: String(row.created_at), revokedAt: text(row.revoked_at), lastUsedAt: text(row.last_used_at) };
+    return { id: String(row.id), merchantId: String(row.merchant_id), label: String(row.label), prefix: String(row.prefix), createdAt: String(row.created_at), revokedAt: text(row.revoked_at), lastUsedAt: text(row.last_used_at), expiresAt: text(row.expires_at) };
   }
 
   private orderFromRow(row: Record<string, unknown>): OrderRecord {

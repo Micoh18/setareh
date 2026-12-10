@@ -98,6 +98,7 @@ async function main() {
       if (protocol.rpc.error) throw new Error(`${network}: Stellar RPC is not answering: ${protocol.rpc.error}`);
       if (protocol.horizon.error) throw new Error(`${network}: Horizon is not answering: ${protocol.horizon.error}`);
       networks[network] = { facilitator: { connected: true, exact: true }, rpc: { connected: true, protocolVersion: protocol.rpc.protocolVersion }, horizon: { connected: true, protocolVersion: protocol.horizon.protocolVersion }, protocolSupported: protocol.supported };
+      if (!protocol.consistent) report.warning = `${network}: Stellar RPC reports protocol ${protocol.rpc.protocolVersion} and Horizon ${protocol.horizon.protocolVersion}. Verification needs both readers; wait until they agree before accepting payments.`;
       if (!protocol.supported) report.warning = `${network} runs a protocol newer than ${protocol.known}, the version this build was tested with. Run a smoke purchase before accepting payments.`;
     }
     const testnet = networks[TESTNET] as { rpc: unknown; horizon: unknown; protocolSupported: boolean };

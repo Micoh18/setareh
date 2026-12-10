@@ -294,6 +294,11 @@ test("protocol preflight reports both readers and flags a network newer than the
   assert.deepEqual([same.rpc.protocolVersion, same.horizon.protocolVersion], [30, 30]);
   const newer = await checkProtocol(chainFrom([], 1_020, 1, { protocolVersion: 31 }));
   assert.equal(newer.supported, false);
+  assert.equal(same.consistent, true);
+  // Mid-upgrade: one reader already on the next protocol, the other not.
+  const split = await checkProtocol({ rpc: { getNetwork: async () => ({ passphrase: "", protocolVersion: "30" }) as any }, horizon: { protocolVersion: async () => 29 } });
+  assert.equal(split.consistent, false, "the two readers disagree on the protocol");
+  assert.equal(split.supported, true, "neither is newer than the tested version; it is still reported");
   const broken = await checkProtocol({ rpc: { getNetwork: async () => { throw new Error("down"); } }, horizon: { protocolVersion: async () => 30 } });
   assert.equal(broken.rpc.error, "down");
   assert.equal(broken.supported, true, "a reader that is down is reported, not treated as a newer protocol");
