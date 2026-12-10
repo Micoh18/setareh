@@ -269,6 +269,8 @@ export type InitDeps = {
   horizonUrl?: string;
   out: (line: string) => void;
   ask: (question: string) => Promise<string>;
+  /** Like `ask`, but what the person types or pastes is not echoed. Falls back to `ask`. */
+  askSecret?: (question: string) => Promise<string>;
   /** Resolves when the person presses Enter; `cancel` stops listening. */
   waitForEnter: () => { pressed: Promise<void>; cancel: () => void };
   sleep: (ms: number) => Promise<void>;
@@ -284,7 +286,10 @@ async function askForKey(options: InitOptions, deps: InitDeps, existing?: string
   if (!options.interactive) return undefined;
   deps.out("");
   deps.out("Pega la clave de agente que te envió el equipo de Setareh (empieza con sak_) y presiona Enter.");
-  return (await deps.ask("Clave de agente: ")).trim() || undefined;
+  deps.out("No vas a ver nada mientras la pegas: la clave no se muestra en pantalla.");
+  const typed = (await (deps.askSecret ?? deps.ask)("Clave de agente: ")).trim();
+  if (typed) deps.out(`  Clave recibida (${typed.length} caracteres, no se muestra).`);
+  return typed || undefined;
 }
 
 /** Confirms the key with the service through the same check `check` runs; nothing else is sent. */
