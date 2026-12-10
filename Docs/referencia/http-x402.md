@@ -174,3 +174,12 @@ Desde el 20 de octubre de 2026 la API del piloto está publicada en
   está en pubnet.
 
 Durante el desarrollo local, mantén la API en loopback (`127.0.0.1`).
+
+## Rechazos en español
+
+Los rechazos responden `{"error": {"code", "message"}}` con el `message` en
+inglés, que es el texto estable para clientes. Los más comunes traen además
+un campo `meaning` en español llano, pensado para mostrarlo a una persona:
+cotización ya pagada (`409`), cotización vencida (`409`), producto sin
+disponibilidad (`409`) y error interno (`500`). La cotización trae su propio
+`meaning` junto a `disclosure`.

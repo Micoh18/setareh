@@ -110,6 +110,13 @@ despacho fijo configurado. Añade una etiqueta `setareh`, un identificador de
 quote y una nota para conciliación. Después de payment settlement válido,
 completa ese mismo draft.
 
+Mientras la tienda esté en Stellar testnet, cada draft y cada orden llevan
+además la etiqueta `setareh-prueba` y una nota que empieza con **«PRUEBA · NO
+DESPACHAR»**. Son órdenes reales en Shopify pero se pagaron con USDC de
+prueba, sin valor: no hay que despacharlas. Para verlas todas, filtra las
+órdenes por la etiqueta `setareh-prueba`. Las órdenes anteriores al 10 de
+diciembre de 2026 no tienen esa marca.
+
 Al finalizar, adjunta el metafield JSON `setareh.stellar_payment` con el ID del
 quote, red, activo y hash de transacción cuando existe. No guarda el receipt
 crudo del facilitador en ese metafield.
