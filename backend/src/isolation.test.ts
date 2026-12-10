@@ -216,6 +216,29 @@ test("I5: retrying a paid quote is refused (409) with one settlement and one ord
   } finally { await run.close(); }
 });
 
+test("P8: a store disabled after quoting cannot be paid (409), nothing settles and the other store keeps selling", async () => {
+  const run = await harness();
+  try {
+    const { quoteId } = (await (await run.quote(run.keyA)).json()) as { quoteId: string };
+    // The buyer already holds a valid challenge when the operator stops the store.
+    const challenge = run.challengeOf(await run.unpaid(run.keyA, quoteId));
+    run.database.setMerchantStatus("tienda-a", "disabled");
+
+    const signed = await run.pay(run.keyA, quoteId, challenge, "signature-after-disable");
+    assert.equal(signed.status, 409, "the signed payment of the earlier quote is refused");
+    assert.equal(await errorCode(signed), "merchant_not_enabled");
+    assert.equal((await run.unpaid(run.keyA, quoteId)).status, 409, "no new challenge is issued either");
+    assert.equal((await run.quote(run.keyA)).status, 409, "and no new quote");
+    assert.equal(run.settle.calls, 0, "the facilitator was never asked to settle");
+    assert.equal(run.stores["tienda-a"].calls.completeDraftOrder, 0, "no order");
+
+    assert.equal((await run.quote(run.keyB)).status, 201, "the other store is not affected");
+
+    run.database.setMerchantStatus("tienda-a", "active");
+    assert.equal((await run.unpaid(run.keyA, quoteId)).status, 402, "enabled again, the same quote is payable while it has not expired");
+  } finally { await run.close(); }
+});
+
 test("I6: two simultaneous payments of the same quote settle once; the other gets 409", async () => {
   const run = await harness({ settleDelayMs: 150 });
   try {
