@@ -59,8 +59,13 @@ export async function reconcileUnknownPayment(server: SettlementRpc, input: Reco
   const expiration = attempt.signatureExpirationLedger;
   const toLedger = expiration === null ? health.latestLedger : Math.min(expiration, health.latestLedger);
 
-  const candidates = (await searchTransfers(server, { ...expected, payer: expected.payer }, fromLedger, toLedger))
+  const unclaimed = (await searchTransfers(server, { ...expected, payer: expected.payer }, fromLedger, toLedger))
     .filter((candidate) => !input.claimedElsewhere(candidate.transactionHash));
+  // The search window opens a few minutes before the attempt, and events carry no close time. Each candidate
+  // goes through the same lookup as a named hash, so a transfer that closed before the quote existed is not
+  // taken for its payment (it would only be contradicted later by verification, with the wrong hash recorded).
+  const candidates: typeof unclaimed = [];
+  for (const candidate of unclaimed) if ((await lookupTransaction(server, candidate.transactionHash, expected)).found) candidates.push(candidate);
   if (candidates.length === 1) return { verdict: "paid", ...candidates[0], source: "event_search" };
   if (candidates.length > 1) return { verdict: "ambiguous", candidates };
 

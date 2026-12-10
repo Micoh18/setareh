@@ -318,11 +318,14 @@ export class CommerceService {
     const { maxOrderUsdc, maxDayUsdc } = effectiveCaps(merchant);
     if (Number(quote.totalUsdc) > maxOrderUsdc) throw new CommerceError("order_limit_exceeded", `This order exceeds the store's limit of ${maxOrderUsdc} USDC per order.`, 402, { limitUsdc: maxOrderUsdc, requestedUsdc: Number(quote.totalUsdc), network: quote.network });
     // The daily cap is evaluated again at payment (review, P6): it may have been lowered since the quote was
-    // created, and a quote from an earlier UTC day does not count in today's sum until it is added here.
+    // created. A quote counts on the UTC day it was created, at payment as at creation, so a quote made just
+    // before midnight and paid just after is judged against the day it was accepted on, not against the next.
     const at = new Date();
-    const dayStart = utcDayStart(at);
-    const committed = this.db.committedUsdc(merchant.id, dayStart, at.toISOString(), merchant.network) + (quote.createdAt >= dayStart ? 0 : Number(quote.totalUsdc));
-    if (committed > maxDayUsdc + 1e-9) throw new CommerceError("daily_limit_exceeded", `This order exceeds the store's limit of ${maxDayUsdc} USDC per day (UTC). Nothing was charged.`, 402, { limitUsdc: maxDayUsdc, committedUsdc: Number(committed.toFixed(7)), requestedUsdc: Number(quote.totalUsdc), resetsAt: new Date(new Date(dayStart).getTime() + 24 * 60 * 60_000).toISOString() });
+    const dayStart = utcDayStart(new Date(quote.createdAt));
+    const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 60 * 60_000).toISOString();
+    // The sum already contains this quote: it is unpaid and not expired.
+    const committed = this.db.committedUsdc(merchant.id, dayStart, at.toISOString(), merchant.network, dayEnd);
+    if (committed > maxDayUsdc + 1e-9) throw new CommerceError("daily_limit_exceeded", `This order exceeds the store's limit of ${maxDayUsdc} USDC per day (UTC). Nothing was charged.`, 402, { limitUsdc: maxDayUsdc, committedUsdc: Number(committed.toFixed(7)), requestedUsdc: Number(quote.totalUsdc), resetsAt: dayEnd });
     return quote;
   }
 

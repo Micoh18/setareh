@@ -350,10 +350,11 @@ export class SetarehDatabase {
    * USDC a store already has committed in a period on one network: paid or in-flight quotes, plus unpaid
    * quotes that can still be paid. Testnet USDC has no value, so it never counts against a pubnet cap.
    */
-  committedUsdc(merchantId: string, since: string, at = now(), network = "stellar:testnet"): number {
+  committedUsdc(merchantId: string, since: string, at = now(), network = "stellar:testnet", until?: string): number {
+    // `until` closes the period (exclusive): the sum of one UTC day that is already over.
     const row = this.db.prepare(`SELECT COALESCE(SUM(CAST(total_usdc AS REAL)), 0) AS total FROM quote
-      WHERE merchant_id = ? AND network = ? AND created_at >= ? AND (status IN (${DAILY_CAP_COMMITTED.map(() => "?").join(", ")}) OR (status IN ('quoted', 'payment_required') AND expires_at > ?))`)
-      .get(merchantId, network, since, ...DAILY_CAP_COMMITTED, at) as { total: number };
+      WHERE merchant_id = ? AND network = ? AND created_at >= ?${until ? " AND created_at < ?" : ""} AND (status IN (${DAILY_CAP_COMMITTED.map(() => "?").join(", ")}) OR (status IN ('quoted', 'payment_required') AND expires_at > ?))`)
+      .get(...[merchantId, network, since, ...(until ? [until] : []), ...DAILY_CAP_COMMITTED, at]) as { total: number };
     return Number(row.total);
   }
 

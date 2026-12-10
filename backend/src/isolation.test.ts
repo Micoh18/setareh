@@ -290,6 +290,23 @@ test("P3/P13: a quote keeps the payout address it was priced with; if the store 
   } finally { await run.close(); }
 });
 
+test("P6: at payment a quote counts on the UTC day it was created, so one made before midnight is not refused after it", async () => {
+  const run = await harness({ limitsA: { maxOrderUsdc: 20, maxDayUsdc: 20 } });
+  try {
+    const first = (await (await run.quote(run.keyA)).json()) as { quoteId: string }; // 12 of 20
+    // Move it to yesterday, 23:55 UTC, still unexpired: accepted under yesterday's cap.
+    const raw = new DatabaseSync(run.dbPath);
+    const yesterday = new Date(new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z").getTime() - 5 * 60_000).toISOString();
+    raw.prepare("UPDATE quote SET created_at = ? WHERE id = ?").run(yesterday, first.quoteId);
+    raw.close();
+    assert.equal((await run.quote(run.keyA)).status, 201, "today's amount starts from zero: 12 of 20");
+
+    const challenge = await run.unpaid(run.keyA, first.quoteId);
+    assert.equal(challenge.status, 402);
+    assert.notEqual(challenge.headers.get("payment-required"), null, "payable: 12 of yesterday's 20, not 24 of today's");
+  } finally { await run.close(); }
+});
+
 test("I6: two simultaneous payments of the same quote settle once; the other gets 409", async () => {
   const run = await harness({ settleDelayMs: 150 });
   try {
