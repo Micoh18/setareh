@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
+import type { Placement } from "./agent-install.js";
 import { AGENT_PACKAGE_NAME, agentEntryPoint, agentVersion, npxCommand } from "./agent-package.js";
 import { AGENT_KEY_PATTERN, checkSetup, DEFAULT_API_URL, HORIZON_TESTNET_URL, redactSecret, usdcBalance, type AgentEnv, type SetupReport } from "./agent-wallet.js";
 
@@ -273,6 +274,12 @@ export type InitDeps = {
   askSecret?: (question: string) => Promise<string>;
   /** Resolves when the person presses Enter; `cancel` stops listening. */
   waitForEnter: () => { pressed: Promise<void>; cancel: () => void };
+  /**
+   * Copies the agent to ~/.setareh/agent, writes the `setareh-agent` command and puts it on the
+   * PATH (agent-install.ts). Receives the env file to bake in when SETAREH_AGENT_ENV_FILE chose it.
+   * Absent in tests and in a clone: Claude Code then gets the default registration.
+   */
+  place?: (envFile: string | undefined) => Placement;
   sleep: (ms: number) => Promise<void>;
   /** How long init waits for faucet USDC before moving on. */
   faucetWaitMs?: number;
@@ -401,8 +408,15 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
   await prepareWallet(keypair, options, deps);
   out("");
 
-  // 4. Claude Code.
-  const registration = mcpRegistration({ envFile: options.customEnvFile ? env.file : undefined });
+  // 4. A stable copy, the terminal command and Claude Code.
+  const customEnvFile = options.customEnvFile ? env.file : undefined;
+  let placement: Placement | undefined;
+  if (deps.place) {
+    out("Instalando el agente en este computador…");
+    placement = deps.place(customEnvFile);
+    for (const line of placement.lines) out(line);
+  }
+  const registration = mcpRegistration({ envFile: customEnvFile, launch: placement?.launch });
   let registered = false;
   if (options.registerClaude === false) {
     out("Registro en Claude Code omitido (--no-claude). Para hacerlo después:");
@@ -412,6 +426,7 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
     const outcome = registerWithClaude(deps.claude, registration);
     registered = outcome.registered;
     if (outcome.registered) {
+      placement?.commit();
       out(`  Listo: Claude Code usará ${AGENT_PACKAGE_NAME}@${agentVersion()} desde cualquier carpeta.`);
       const native = deps.claude.outsidePath?.();
       if (native) {
@@ -446,6 +461,7 @@ const LABELS: Record<string, string> = {
   account: "Cuenta en testnet",
   xlm: "XLM de prueba",
   usdc: "USDC de prueba",
+  claude: "Registro en Claude Code",
 };
 
 /** One line per check, readable by a person who does not know the variable names. Secrets are scrubbed. */

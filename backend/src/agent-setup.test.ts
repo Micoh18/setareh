@@ -273,3 +273,31 @@ test("check reads as plain lines, hides secrets and names the one next step", ()
   assert.equal(lines[1], "  [falta] Clave de agente: rechazada [redacted]");
   assert.match(lines.at(-1)!, /Sólo falta la clave de agente: corre de nuevo npx(\.cmd)? -y setareh-agent@\S+ init/);
 });
+
+test("init registers the stable copy it placed, and clears old versions only once Claude Code accepted it", async () => {
+  const directory = tempDir();
+  const launch = { node: "/opt/homebrew/bin/node", script: "/Users/ana/.setareh/agent/9.9.9/dist/agent-cli.js" };
+  try {
+    for (const installed of [true, false]) {
+      let commits = 0;
+      const claude = fakeClaude(installed);
+      const run = deps({
+        ledger: fakeLedger().ledger,
+        claude: claude.claude,
+        place: () => ({ launch, lines: ["  Comando setareh-agent creado en ~/.local/bin/setareh-agent."], commit: () => { commits += 1; } }),
+      });
+      await runInit({ envFile: join(directory, `agent-${installed}.env`), customEnvFile: false, key: AGENT_KEY, interactive: false }, run.deps);
+      const output = run.lines.join("\n");
+      assert.match(output, /Comando setareh-agent creado/);
+      if (installed) {
+        assert.deepEqual(claude.servers.get("setareh"), [launch.node, launch.script, "mcp"]);
+        assert.equal(commits, 1);
+      } else {
+        assert.equal(commits, 0, "a failed registration keeps the old copy Claude Code may still use");
+        assert.ok(output.includes(`-- ${launch.node} ${launch.script} mcp`), "the command to type later already points at the copy");
+      }
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

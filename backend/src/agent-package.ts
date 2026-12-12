@@ -58,6 +58,11 @@ export function agentEntryPoint() {
   return runningFromPackage() ? resolve(here, "agent-cli.js") : undefined;
 }
 
+/** The installed package's folder (the one holding package.json, dist/ and node_modules/), or undefined in a clone. */
+export function agentPackageRoot() {
+  return runningFromPackage() ? resolve(here, "..") : undefined;
+}
+
 /**
  * The command a person types, pinned to this exact version. On Windows it says `npx.cmd`: in
  * PowerShell a bare `npx` runs npx.ps1, which the default script policy blocks.
