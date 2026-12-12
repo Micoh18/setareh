@@ -108,8 +108,12 @@ test("on a Mac with Homebrew, Claude Code gets the bin symlink, not the Cellar f
     const other = join(directory, "other");
     mkdirSync(other);
     writeFileSync(join(other, "node"), "");
-    assert.equal(stableNodePath(join(cellar, "node"), [other, bin].join(":"), "darwin"), join(bin, "node"), "a different node earlier on the PATH is skipped");
-    assert.equal(stableNodePath(join(cellar, "node"), other, "darwin"), join(cellar, "node"), "with no matching link, the running binary");
+    // Only well-known bin folders count, so a temporary folder stands in for none of them here.
+    assert.equal(stableNodePath(join(cellar, "node"), [other, bin].join(":"), "darwin"), join(cellar, "node"), "a link in a folder that is not a system bin (fnm's per-terminal one) is not trusted");
+    assert.equal(stableNodePath("/Users/x/.nvm/versions/node/v22.1.0/bin/node", "/Users/x/.nvm/versions/node/v22.1.0/bin:/usr/bin", "darwin"), "/Users/x/.nvm/versions/node/v22.1.0/bin/node", "a version manager's binary is kept");
+    if (existsSync("/opt/homebrew/bin/node") && process.execPath.startsWith("/opt/homebrew/Cellar/")) {
+      assert.equal(stableNodePath(process.execPath, "/usr/bin:/opt/homebrew/bin", "darwin"), "/opt/homebrew/bin/node", "Homebrew's link replaces the Cellar path");
+    }
     assert.equal(stableNodePath("C:\\Program Files\\nodejs\\node.exe", "C:\\x", "win32"), "C:\\Program Files\\nodejs\\node.exe");
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -134,7 +138,8 @@ test("the PATH check matches folders the way each system does", () => {
 test("the shell's startup file: zsh on any system, bash_profile on a Mac, bashrc on Linux", () => {
   assert.equal(shellProfile({ shell: "/bin/zsh", home: "/Users/ana", platform: "darwin" }), join("/Users/ana", ".zshrc"));
   assert.equal(shellProfile({ shell: "/bin/zsh", home: "/Users/ana", platform: "darwin", zdotdir: "/Users/ana/.config/zsh" }), join("/Users/ana/.config/zsh", ".zshrc"));
-  assert.equal(shellProfile({ shell: "/bin/bash", home: "/Users/ana", platform: "darwin" }), join("/Users/ana", ".bash_profile"));
+  assert.equal(shellProfile({ shell: "/bin/bash", home: "/Users/ana", platform: "darwin", exists: () => false }), join("/Users/ana", ".bash_profile"));
+  assert.equal(shellProfile({ shell: "/bin/bash", home: "/Users/ana", platform: "darwin", exists: (path) => path.endsWith(".profile") }), join("/Users/ana", ".profile"), "an existing ~/.profile is not shadowed by a new ~/.bash_profile");
   assert.equal(shellProfile({ shell: "/usr/bin/bash", home: "/home/ana", platform: "linux" }), join("/home/ana", ".bashrc"));
   assert.equal(shellProfile({ shell: "/usr/bin/fish", home: "/home/ana", platform: "linux" }), undefined);
 });
@@ -149,6 +154,20 @@ test("~/.local/bin is appended to the profile once, after what was there", () =>
     assert.ok(text.startsWith("alias ll='ls -l'\n"), "the person's lines stay as they were");
     assert.equal(text.split('export PATH="$PATH:$HOME/.local/bin"').length - 1, 1, "a second init adds nothing");
     assert.equal(addToPosixPath({ home, platform: "linux", shell: "/usr/bin/fish" }).status, "manual");
+
+    const claudeFirst = join(home, "claude");
+    mkdirSync(claudeFirst);
+    writeFileSync(join(claudeFirst, ".zshrc"), 'export PATH="$HOME/.local/bin:$PATH"\n');
+    addToPosixPath({ home: claudeFirst, platform: "darwin", shell: "/bin/zsh" });
+    assert.equal(readFileSync(join(claudeFirst, ".zshrc"), "utf8"), 'export PATH="$HOME/.local/bin:$PATH"\n', "a profile that already has the folder is left alone");
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const managed = join(home, "managed");
+      mkdirSync(managed);
+      writeFileSync(join(managed, ".zshrc"), "# managed\n", { mode: 0o444 });
+      const refused = addToPosixPath({ home: managed, platform: "darwin", shell: "/bin/zsh" });
+      assert.equal(refused.status, "manual", "a read-only profile ends in the line to add by hand, not in an error");
+    }
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -184,7 +203,7 @@ test("placeAgent: copy, launcher and PATH in one step; a clone gets nothing", ()
     assert.ok(readFileSync(launcher, "utf8").includes(placement.launch!.script));
     assert.equal(statSync(launcher).mode & 0o111, 0o111, "executable");
     assert.match(readFileSync(join(home, ".bashrc"), "utf8"), /\.local\/bin/);
-    assert.match(placement.lines.join("\n"), /En una terminal nueva puedes escribir: setareh-agent check/);
+    assert.match(placement.lines.join("\n"), /queda en el PATH por ~\/\.bashrc\.\n  En una terminal nueva puedes escribir: setareh-agent check/);
 
     const untouched = placeAgent({ packageRoot: fakePackage(join(directory, "n"), "2.0.0"), version: "2.0.0", home: join(directory, "home2"), platform: "linux", execPath: "/usr/bin/node", pathEnv: "/usr/bin", shell: "/bin/bash", updatePath: false, run: versionRunner });
     assert.ok(!existsSync(join(directory, "home2", ".bashrc")), "--no-path leaves the profile alone");

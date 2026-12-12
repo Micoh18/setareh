@@ -50,19 +50,25 @@ function realpath(path: string) {
   }
 }
 
+/** Folders whose `node` is a link a package manager keeps pointing at the current version. */
+const STABLE_BIN_DIRECTORIES = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/bin", "/bin"];
+
 /**
  * The Node binary Claude Code should start. On macOS and Linux the running binary is often a
- * versioned path behind a symlink (Homebrew's Cellar, a distribution's alternatives). The first
- * `node` on the PATH that resolves to the same file is the stable name for it: after an upgrade the
- * symlink moves to the new version instead of pointing nowhere. On Windows the installer's path
- * (`C:\Program Files\nodejs\node.exe`) is already stable.
+ * versioned path behind a symlink (Homebrew's Cellar, a distribution's alternatives). A `node` in a
+ * well-known bin folder on the PATH that resolves to the same file is the stable name for it: after
+ * an upgrade the symlink moves to the new version instead of pointing nowhere. Only those folders
+ * count: fnm puts a per-terminal symlink on the PATH (`fnm_multishells/<pid>/bin`) that resolves to
+ * the same file and stops existing with the session. With a version manager (nvm, fnm, volta, asdf)
+ * the running binary is kept; removing that Node version is what `check` then reports.
+ * On Windows the installer's path (`C:\Program Files\nodejs\node.exe`) is already stable.
  */
 export function stableNodePath(execPath: string, pathEnv: string | undefined, platform: NodeJS.Platform = process.platform) {
   if (platform === "win32" || !pathEnv) return execPath;
   const target = realpath(execPath);
   if (!target) return execPath;
   for (const directory of pathEnv.split(delimiter)) {
-    if (!directory || !isAbsolute(directory)) continue;
+    if (!STABLE_BIN_DIRECTORIES.includes(directory.replace(/\/+$/, ""))) continue;
     const candidate = join(directory, "node");
     if (candidate === execPath) return execPath;
     if (realpath(candidate) === target) return candidate;
@@ -204,14 +210,21 @@ export function onPath(directory: string, pathEnv: string | undefined, platform:
 }
 
 /**
- * The startup file a new terminal reads for the person's shell. macOS opens login shells: bash
- * reads ~/.bash_profile there, ~/.bashrc on Linux. zsh reads ~/.zshrc in both (or $ZDOTDIR).
+ * The startup file a new terminal reads for the person's shell. zsh reads ~/.zshrc (or $ZDOTDIR).
+ * bash reads ~/.bashrc on Linux; on macOS terminals open login shells, where bash reads only the
+ * first of ~/.bash_profile, ~/.bash_login and ~/.profile. The one that exists is used: creating
+ * ~/.bash_profile next to an existing ~/.profile would make bash stop reading the person's file.
  * fish and others get the line to add by hand.
  */
-export function shellProfile(options: { shell?: string; home: string; platform: NodeJS.Platform; zdotdir?: string }) {
+export function shellProfile(options: { shell?: string; home: string; platform: NodeJS.Platform; zdotdir?: string; exists?: (path: string) => boolean }) {
+  const exists = options.exists ?? existsSync;
   const name = basename(options.shell ?? "");
   if (name === "zsh") return join(options.zdotdir || options.home, ".zshrc");
-  if (name === "bash") return join(options.home, options.platform === "darwin" ? ".bash_profile" : ".bashrc");
+  if (name === "bash" && options.platform === "darwin") {
+    const login = [".bash_profile", ".bash_login", ".profile"].map((file) => join(options.home, file));
+    return login.find(exists) ?? login[0];
+  }
+  if (name === "bash") return join(options.home, ".bashrc");
   if (name === "sh" || name === "dash" || name === "ksh") return join(options.home, ".profile");
   return undefined;
 }
@@ -223,14 +236,22 @@ export type PathOutcome =
 
 const POSIX_LINE = 'export PATH="$PATH:$HOME/.local/bin"';
 
-/** Appends ~/.local/bin to the PATH in the shell's startup file, once. Earlier entries keep priority. */
+/**
+ * Appends ~/.local/bin to the PATH in the shell's startup file, once. Earlier entries keep priority.
+ * A file that cannot be written (dotfiles managed by another tool) ends in the line to add by hand.
+ */
 export function addToPosixPath(options: { home: string; platform: NodeJS.Platform; shell?: string; zdotdir?: string }): PathOutcome {
   const profile = shellProfile(options);
   if (!profile) return { status: "manual", instruction: `Agrega ~/.local/bin a tu PATH (en bash o zsh: ${POSIX_LINE}).` };
   const current = existsSync(profile) ? readFileSync(profile, "utf8") : "";
-  if (current.includes(PATH_MARKER)) return { status: "added", where: profile };
+  // Already there, by an earlier init or by Claude Code's installer: this terminal just predates it.
+  if (current.includes(PATH_MARKER) || /^[^#\n]*\bPATH\b[^#\n]*\.local\/bin/m.test(current)) return { status: "added", where: profile };
   const separator = current === "" || current.endsWith("\n") ? "" : "\n";
-  appendFileSync(profile, `${separator}\n${PATH_MARKER}: comandos de ~/.local/bin (setareh-agent, claude)\n${POSIX_LINE}\n`);
+  try {
+    appendFileSync(profile, `${separator}\n${PATH_MARKER}: comandos de ~/.local/bin (setareh-agent, claude)\n${POSIX_LINE}\n`);
+  } catch {
+    return { status: "manual", instruction: `No pude escribir en ${profile}. Para usar el comando desde cualquier carpeta, agrega esta línea a ese archivo: ${POSIX_LINE}` };
+  }
   return { status: "added", where: profile };
 }
 
@@ -362,7 +383,7 @@ export function placeAgent(options: PlacementOptions): Placement {
           : addToPosixPath({ home: options.home, platform: options.platform, shell: options.shell, zdotdir: options.zdotdir });
     if (path.status === "present") lines.push(`  En cualquier terminal puedes escribir: ${LAUNCHER_NAME} check`);
     else if (path.status === "added") {
-      lines.push(`  Agregué ${tilde(binDir, options.home)} al PATH en ${tilde(path.where, options.home)}.`);
+      lines.push(`  ${tilde(binDir, options.home)} queda en el PATH por ${tilde(path.where, options.home)}.`);
       lines.push(`  En una terminal nueva puedes escribir: ${LAUNCHER_NAME} check`);
     } else lines.push(`  ${path.instruction}`);
   } catch (error) {

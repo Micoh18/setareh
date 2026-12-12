@@ -75,7 +75,7 @@ uno o dos minutos:
 4. Instala el agente en `~/.setareh/agent` y crea el comando
    `setareh-agent`, que funciona desde cualquier carpeta en una Terminal
    nueva. Si hace falta, agrega `~/.local/bin` al `PATH` en tu `~/.zshrc`
-   (o `~/.bash_profile` si usas bash), y te dice en qué archivo.
+   (si usas bash, en el archivo de inicio que ya tengas), y te dice en cuál.
 5. Registra el agente en Claude Code, fijo en la versión `0.3.4` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
@@ -288,7 +288,9 @@ el servidor a nivel de usuario con rutas absolutas, para que Claude Code no
 dependa del `PATH`, no descargue nada al arrancarlo y siga funcionando si se
 limpia la caché de npm. Para Node usa el enlace estable del `PATH` cuando lo
 hay (`/opt/homebrew/bin/node` en vez de la carpeta `Cellar/node/<versión>`,
-que `brew upgrade` borra):
+que `brew upgrade` borra). Con un gestor de versiones (nvm, fnm, volta, asdf)
+queda la ruta de la versión de Node que corrió `init`; si esa versión se
+desinstala, `check` lo marca:
 
 ```sh
 claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.4/node_modules/setareh-agent/dist/agent-cli.js mcp
