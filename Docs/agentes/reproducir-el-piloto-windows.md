@@ -60,7 +60,7 @@ Ten a mano tu clave de agente (`sak_...`). En PowerShell pega esta línea y
 pulsa Enter (es `npx.cmd`, no `npx`):
 
 ```powershell
-npx.cmd -y setareh-agent@0.3.4 init
+npx.cmd -y setareh-agent@0.3.5 init
 ```
 
 Te pide la clave de agente: pégala y pulsa Enter. **No vas a ver nada
@@ -79,7 +79,7 @@ uno o dos minutos:
    PowerShell nuevo. Si hace falta, agrega
    `C:\Users\<tu usuario>\.local\bin` a la variable `Path` de tu usuario
    (la misma carpeta donde se instala Claude Code).
-5. Registra el agente en Claude Code, fijo en la versión `0.3.4` y con la
+5. Registra el agente en Claude Code, fijo en la versión `0.3.5` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
 6. Revisa todo y termina con una línea que dice qué sigue.
@@ -97,7 +97,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```powershell
-npx.cmd -y setareh-agent@0.3.4 check
+npx.cmd -y setareh-agent@0.3.5 check
 ```
 
 El archivo `.setareh\agent.env` nunca se envía a nadie. El tope de gasto
@@ -198,7 +198,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.4`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.5`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (tecla
 Windows+Shift+S).
 Escribe `/exit` para cerrar el agente.
@@ -229,7 +229,7 @@ Nunca envíes `.setareh\agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.4` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.5` |
 
 ## Si algo falla
 
@@ -243,7 +243,7 @@ Busca el momento en que estás y la frase que ves en pantalla.
 | `la ejecución de scripts está deshabilitada en este sistema` | Escribiste `npx` en vez de `npx.cmd`. Repite el comando tal como aparece en el paso 2 |
 | `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre PowerShell y repite el paso 2 |
 | `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
-| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx.cmd -y setareh-agent@0.3.4 init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx.cmd -y setareh-agent@0.3.5 init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
 | Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
 | Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
 | `No encontré Claude Code` | Claude Code no está instalado o PowerShell no lo ve. Instálalo (paso 1), cierra y abre PowerShell y repite el paso 2 |
@@ -277,7 +277,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete npm `setareh-agent`, versión fija `0.3.4`, con tres
+El agente es el paquete npm `setareh-agent`, versión fija `0.3.5`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc`, `--no-claude` y `--no-path`),
 `check` (el mismo chequeo que la herramienta `check_setup`, más el registro en
@@ -293,7 +293,7 @@ no descargue nada al arrancarlo y siga funcionando si se limpia la caché de
 npm:
 
 ```powershell
-claude mcp add --scope user setareh -- "C:\Program Files\nodejs\node.exe" C:\Users\<usuario>\.setareh\agent\0.3.4\node_modules\setareh-agent\dist\agent-cli.js mcp
+claude mcp add --scope user setareh -- "C:\Program Files\nodejs\node.exe" C:\Users\<usuario>\.setareh\agent\0.3.5\node_modules\setareh-agent\dist\agent-cli.js mcp
 ```
 
 Para agregar `.local\bin` al `Path` del usuario, `init` corre
@@ -306,7 +306,7 @@ acepta el registro nuevo. Si se desinstala Node o se borra
 Windows nativo hace falta `cmd /c`, que es como Claude Code arranca `npx`:
 
 ```powershell
-claude mcp add --scope user setareh -- cmd /c npx -y setareh-agent@0.3.4 mcp
+claude mcp add --scope user setareh -- cmd /c npx -y setareh-agent@0.3.5 mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -320,7 +320,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "cmd"
-args = ["/c", "npx", "-y", "setareh-agent@0.3.4", "mcp"]
+args = ["/c", "npx", "-y", "setareh-agent@0.3.5", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
