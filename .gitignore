@@ -15,3 +15,6 @@ landing/node_modules/
 landing/dist/
 landing/.astro/
 packages/brand/node_modules/
+
+# macOS folder metadata.
+.DS_Store

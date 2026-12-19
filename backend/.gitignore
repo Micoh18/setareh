@@ -7,3 +7,6 @@ dist/
 *.db-shm
 *.db-wal
 evidencia/
+
+# Deployment configuration lives only on the operator's machine.
+fly.toml
