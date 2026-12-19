@@ -79,6 +79,23 @@ async function main() {
       stores.push(entry);
     }
     report.stores = stores;
+    // The database must itself refuse one Stellar transaction on two payments (review, P2, second barrier).
+    const transactionIndex = database.transactionIndexStatus();
+    report.transactionHashUnique = transactionIndex.unique;
+    if (!transactionIndex.unique) throw new Error(`The unique index over the transaction hash is missing: ${transactionIndex.duplicates.length} hash(es) appear on more than one payment (${transactionIndex.duplicates.map((hash) => `${hash.slice(0, 8)}…`).join(", ")}). Resolve those rows and restart.`);
+    // Where quotes get their rate. Real money needs a live one, and a live one must be answering now.
+    const pubnetStores = stores.filter((store) => store.status === "active" && store.network === PUBNET).length;
+    if (!commerce.fx.live) {
+      if (pubnetStores > 0) throw new Error(`${pubnetStores} active store(s) are on ${PUBNET} but SETAREH_FX_MODE is not live: their quotes are refused. Real money is not priced with a fixed rate.`);
+      report.exchangeRate = commerce.fx.status();
+    } else {
+      try {
+        await commerce.fx.current();
+      } catch (error) {
+        throw new Error(`Exchange rate: ${error instanceof Error ? error.message : "unavailable"} ${"reasons" in (error as object) ? `(${((error as { reasons: string[] }).reasons).join("; ")})` : ""}`.trim());
+      }
+      report.exchangeRate = commerce.fx.status();
+    }
     report.activeStores = stores.filter((store) => store.status === "active").length;
     if (failedStores > 0) throw new Error(`${failedStores} active store(s) failed verification: ${stores.filter((store) => store.error).map((store) => `${store.merchant} (${store.error})`).join("; ")}`);
     const shopify = runtime.client;

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { SetarehConfig } from "./config.js";
 import { SetarehDatabase, merchantIdFromShop, type MerchantRecord, type QuoteRecord } from "./db.js";
 import { rpc } from "@stellar/stellar-sdk";
+import { FX_MAX_AGE_MINUTES, FxRateUnavailableError, createFxProvider, type FxRate, type FxRateProvider } from "./fx.js";
 import { log } from "./log.js";
 import { PUBNET, TESTNET, effectiveCaps, endpointsFor, isStellarNetwork, networkOpen, usdcAddressFor, valueNotice, type StellarNetwork } from "./networks.js";
 import { verificationEvidence, verifySettlement, type ChainReaders, type VerificationResult } from "./settlement-verification.js";
@@ -35,8 +36,18 @@ export function asNetwork(value: string): StellarNetwork {
 /** Network readers per network; tests inject one set (taken as testnet's) or one per network. */
 export type ChainReadersByNetwork = Partial<Record<StellarNetwork, ChainReaders>>;
 
-/** The conversion (SETAREH_USDC_PER_CLP) and the flat shipping are defined in Chilean pesos, so catalog prices are read as CLP. */
+/** The conversion (fx.ts) and the flat shipping are defined in Chilean pesos, so catalog prices are read as CLP. */
 const STORE_CURRENCY = "CLP";
+
+/**
+ * The rate a quote was priced with, as stored in it: both directions, where it came from and when the source
+ * observed it (null for a configured rate). `usdcPerClp` is the exact factor: total in CLP × usdcPerClp, to
+ * seven decimals, is the quote's amount.
+ */
+export function presentExchangeRate(quote: Pick<QuoteRecord, "fxRate" | "fxSource" | "fxObservedAt" | "currencyShopify">) {
+  const usdcPerClp = Number(quote.fxRate);
+  return { base: quote.currencyShopify, usdcPerClp: quote.fxRate, clpPerUsdc: Number.isFinite(usdcPerClp) && usdcPerClp > 0 ? (1 / usdcPerClp).toFixed(4) : null, source: quote.fxSource, observedAt: quote.fxObservedAt ?? null, maxAgeMinutes: quote.fxObservedAt ? FX_MAX_AGE_MINUTES : null };
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -45,13 +56,16 @@ export class CommerceService {
   private readonly directory: ShopifyDirectory;
   /** Id of the store defined by this instance's environment, when there is one. */
   readonly environmentMerchantId?: string;
+  /** Where a quote's CLP → USDC rate comes from; built from the configuration unless the caller injected one (tests). */
+  readonly fx: FxRateProvider;
 
   /**
    * `shopify` is either the client of the one store this instance defines from its environment (that
    * store is registered here with the configured payout address and caps), or a directory that resolves
    * the client of any registered store.
    */
-  constructor(readonly config: SetarehConfig, readonly db: SetarehDatabase, shopify: ShopifyClient | (ShopifyDirectory & { environmentStore?: ShopifyClient }), chain?: ChainReaders | ChainReadersByNetwork) {
+  constructor(readonly config: SetarehConfig, readonly db: SetarehDatabase, shopify: ShopifyClient | (ShopifyDirectory & { environmentStore?: ShopifyClient }), chain?: ChainReaders | ChainReadersByNetwork, fx?: FxRateProvider) {
+    this.fx = fx ?? createFxProvider(config);
     const environmentStore = "clientFor" in shopify ? shopify.environmentStore : shopify;
     if (environmentStore) {
       const id = merchantIdFromShop(environmentStore.domain);
@@ -235,16 +249,37 @@ export class CommerceService {
   async searchCatalog(merchantId: string, query: string, limit: number) {
     const merchant = this.sellingMerchant(merchantId);
     const variants = await this.directory.clientFor(merchant).searchVariants(query, limit);
-    return { merchantId: merchant.id, store: merchant.shopDomain, storeName: merchant.name, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price, ...this.priceContext(variant.price) }, availability: availability(variant, 1) })) };
+    // An estimate only: a store whose quotes would be refused for lack of a rate still shows its catalog.
+    const rate = merchant.network === PUBNET && !this.fx.live ? undefined : await this.fx.current().catch(() => undefined);
+    return { merchantId: merchant.id, store: merchant.shopDomain, storeName: merchant.name, products: variants.map((variant) => ({ product: variant.product, variant: { id: variant.id, title: variant.title, sku: variant.sku, price: variant.price, ...this.priceContext(variant.price, rate) }, availability: availability(variant, 1) })) };
   }
 
   /**
-   * What a bare catalog price means: the store's currency and its estimate in USDC at the configured
-   * rate. Without it an agent can read "10000" as 10,000 USDC. The quote, not this estimate, fixes the amount.
+   * What a bare catalog price means: the store's currency and its estimate in USDC at the current rate.
+   * Without it an agent can read "10000" as 10,000 USDC. The quote, not this estimate, fixes the amount;
+   * with no rate available the catalog still answers, without the estimate.
    */
-  private priceContext(price: string) {
+  private priceContext(price: string, rate: FxRate | undefined) {
     const amount = Number(price);
-    return { currency: STORE_CURRENCY, estimatedUsdc: Number.isFinite(amount) ? (amount * this.config.usdcPerClp).toFixed(2) : null };
+    return { currency: STORE_CURRENCY, estimatedUsdc: rate && Number.isFinite(amount) ? (amount * rate.usdcPerClp).toFixed(2) : null };
+  }
+
+  /**
+   * The rate a new quote on `network` is priced with. Real money is never priced with the configured number:
+   * a store on pubnet needs a live rate. And a live rate older than the limit prices nothing: the quote is
+   * refused before anything is created in Shopify.
+   */
+  private async quoteRate(network: string): Promise<FxRate> {
+    if (network === PUBNET && !this.fx.live) {
+      log("error", "fx.not_live", { network, reason: "SETAREH_FX_MODE is not live" });
+      throw new CommerceError("fx_rate_not_live", "This service has no live CLP/USDC rate configured, and real money is not priced with a fixed one. No quote was created.", 503, { network, meaning: "El servicio no tiene una tasa de cambio en vivo configurada y no cotiza dinero real con una tasa fija. No se creó ninguna cotización ni se cobró nada." });
+    }
+    try {
+      return await this.fx.current();
+    } catch (error) {
+      if (!(error instanceof FxRateUnavailableError)) throw error;
+      throw new CommerceError("fx_rate_unavailable", `No CLP/USDC rate newer than ${error.maxAgeMinutes} minutes is available, so no quote was created. Nothing was charged; retry in a minute.`, 503, { maxAgeMinutes: error.maxAgeMinutes, meaning: `No hay una tasa de cambio CLP/USDC de menos de ${error.maxAgeMinutes} minutos, así que no se creó la cotización. No se cobró nada: inténtalo de nuevo en un minuto.` });
+    }
   }
 
   async checkAvailability(merchantId: string, variantId: string, quantity: number) {
@@ -257,6 +292,8 @@ export class CommerceService {
   async createQuote(input: QuoteInput) {
     const merchant = this.sellingMerchant(input.merchantId);
     const shopify = this.directory.clientFor(merchant);
+    // Read once, before anything exists in Shopify: the estimate and the final amount use this same rate.
+    const rate = await this.quoteRate(merchant.network);
     const shippingAmount = this.config.shippingFlatClp ?? 0;
     let estimate = shippingAmount;
     for (const item of input.items) {
@@ -265,7 +302,7 @@ export class CommerceService {
       estimate += Number(variant.price) * item.quantity;
     }
     // The caps are checked on the catalog prices before anything is created in Shopify: a refused quote leaves no draft behind.
-    if (Number.isFinite(estimate) && estimate > 0) this.assertWithinLimits(merchant, Number((estimate * this.config.usdcPerClp).toFixed(7)));
+    if (Number.isFinite(estimate) && estimate > 0) this.assertWithinLimits(merchant, Number((estimate * rate.usdcPerClp).toFixed(7)));
     const quoteId = randomUUID();
     const draft = await shopify.createDraftOrder({
       items: input.items, email: input.email, shippingAddress: input.shippingAddress,
@@ -277,7 +314,7 @@ export class CommerceService {
     const totalShopify = Number(draft.totalPrice);
     if (!Number.isFinite(totalShopify) || totalShopify <= 0) throw new Error("Shopify returned an invalid total for this quote.");
     // Stellar assets use seven decimal places; preserve the exact amount that x402 will settle.
-    const totalUsdc = Number((totalShopify * this.config.usdcPerClp).toFixed(7));
+    const totalUsdc = Number((totalShopify * rate.usdcPerClp).toFixed(7));
     const expiresAt = new Date(Date.now() + this.config.quoteTtlMinutes * 60_000).toISOString();
     // Checked again on Shopify's own total (taxes, discounts) and, with no await in between, recorded:
     // two quotes created at once cannot both fit under the same remaining daily amount.
@@ -285,6 +322,8 @@ export class CommerceService {
     let current: MerchantRecord;
     try {
       current = this.sellingMerchant(merchant.id);
+      // The store moved to another network while Shopify was answering: this rate was read for the old one.
+      if (current.network !== merchant.network) throw new CommerceError("network_not_available", "This store's payment network changed while the quote was being created. Nothing was charged; create a new quote.", 409, { network: current.network });
       this.assertWithinLimits(current, totalUsdc);
     } catch (error) {
       // Shopify's total (taxes, discounts) pushed the quote over a cap after the draft existed: the refusal
@@ -296,7 +335,7 @@ export class CommerceService {
       }
       throw error;
     }
-    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, payTo: current.stellarRecipient, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: this.config.usdcPerClp.toString(), fxSource: this.config.fxSource, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
+    const quote = this.db.createQuote({ id: quoteId, merchantId: merchant.id, agentKeyId: input.agentKeyId ?? null, network: current.network, payTo: current.stellarRecipient, status: "quoted", currencyShopify: draft.currencyCode, totalShopify: draft.totalPrice, currencyPayment: this.config.stellarAsset, totalUsdc: totalUsdc.toFixed(7), fxRate: rate.usdcPerClp.toString(), fxSource: rate.source, fxObservedAt: rate.observedAt, expiresAt, shippingAddressJson: JSON.stringify(input.shippingAddress), lineItemsJson: JSON.stringify(input.items), email: input.email, shopifyDraftOrderId: draft.id, idempotencyKey: `quote:${quoteId}` });
     return this.presentQuote(quote, draft.name);
   }
 
@@ -533,7 +572,7 @@ export class CommerceService {
     return { verifiedAt: payment.verified_at ?? null, verdict: detail.verdict ?? "unchecked", reason: detail.reason, ledger: detail.ledger, sources: { rpc: detail.rpc ?? null, horizon: detail.horizon ?? null }, checkedAt: detail.checkedAt };
   }
 
-  private presentQuote(quote: QuoteRecord, draftName: string) { return { quoteId: quote.id, merchantId: quote.merchantId, status: quote.status, shopifyDraftOrder: { id: quote.shopifyDraftOrderId, name: draftName, currency: quote.currencyShopify, shipping: { title: this.config.shippingTitle ?? "Despacho Setareh", amount: (this.config.shippingFlatClp ?? 0).toFixed(2) }, total: quote.totalShopify }, payment: { network: quote.network, asset: quote.currencyPayment, amount: quote.totalUsdc, valueNotice: valueNotice(asNetwork(quote.network)), payTo: this.recipientFor(quote), expiresAt: quote.expiresAt }, exchangeRate: { shopifyPerUsdc: quote.fxRate, source: quote.fxSource }, disclosure: "The USDC amount is fixed only until the quote expires. Ask for explicit confirmation before payment.", meaning: `El monto en USDC queda fijo sólo hasta que la cotización venza (${this.config.quoteTtlMinutes} minutos). Pide una confirmación explícita antes de pagar.` }; }
+  private presentQuote(quote: QuoteRecord, draftName: string) { return { quoteId: quote.id, merchantId: quote.merchantId, status: quote.status, shopifyDraftOrder: { id: quote.shopifyDraftOrderId, name: draftName, currency: quote.currencyShopify, shipping: { title: this.config.shippingTitle ?? "Despacho Setareh", amount: (this.config.shippingFlatClp ?? 0).toFixed(2) }, total: quote.totalShopify }, payment: { network: quote.network, asset: quote.currencyPayment, amount: quote.totalUsdc, valueNotice: valueNotice(asNetwork(quote.network)), payTo: this.recipientFor(quote), expiresAt: quote.expiresAt }, exchangeRate: presentExchangeRate(quote), disclosure: "The USDC amount is fixed only until the quote expires. Ask for explicit confirmation before payment.", meaning: `El monto en USDC queda fijo sólo hasta que la cotización venza (${this.config.quoteTtlMinutes} minutos). Pide una confirmación explícita antes de pagar.` }; }
   private presentOrder(order: { id: string; quoteId: string; shopifyOrderId: string; shopifyOrderName: string; status: string }) { const payment = this.db.getPayment(order.quoteId); return { status: order.status, quoteId: order.quoteId, orderId: order.id, shopifyOrder: { id: order.shopifyOrderId, name: order.shopifyOrderName }, payment: payment ? { network: payment.network, asset: payment.asset, transactionHash: payment.stellar_transaction_hash } : null }; }
 
   private assertSettlementMatchesQuote(quote: QuoteRecord, payload: unknown) {

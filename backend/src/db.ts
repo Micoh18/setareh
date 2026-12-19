@@ -18,6 +18,8 @@ export type QuoteRecord = {
   totalUsdc: string;
   fxRate: string;
   fxSource: string;
+  /** When the rate was observed at its source; null for a configured (fixed) rate and for quotes older than the column. */
+  fxObservedAt?: string | null;
   expiresAt: string;
   shippingAddressJson: string;
   lineItemsJson: string;
@@ -89,8 +91,21 @@ export type MerchantRecord = {
   activatedAt: string | null;
 };
 
-/** `expiresAt` null means the key does not expire: every key issued before expiry existed (review, P12). */
+/**
+ * `expiresAt` null means the key does not expire. No key is issued without an expiry, and the keys that
+ * existed before expiry did were given one when the database was migrated (review, P12).
+ */
 export type AgentKeyRecord = { id: string; merchantId: string; label: string; prefix: string; createdAt: string; revokedAt: string | null; lastUsedAt: string | null; expiresAt: string | null };
+
+/** How long a key issued before expiry existed keeps working, counted from its creation (review, P12). */
+export const LEGACY_AGENT_KEY_DAYS = 90;
+/** A key already older than that is not cut off by the migration itself: it gets this long to be rotated. */
+export const LEGACY_AGENT_KEY_MIN_DAYS = 14;
+
+/** A second quote tried to record a Stellar transaction that already settles another one. */
+export class TransactionAlreadyRecordedError extends Error {
+  constructor(readonly transactionHash: string) { super("Transaction already settles another quote."); this.name = "TransactionAlreadyRecordedError"; }
+}
 
 /** Statuses in which a quote's amount counts against the store's daily cap: paid, in flight, or held for a person. */
 const DAILY_CAP_COMMITTED: QuoteStatus[] = ["payment_submitted", "payment_settled", "creating_shopify_order", "created", "payment_unknown", "manual_review", "out_of_stock", "shopify_failed"];
@@ -220,17 +235,69 @@ export class SetarehDatabase {
     if (!quoteColumns.some((column) => column.name === "personal_data_purged_at")) {
       this.db.exec("ALTER TABLE quote ADD COLUMN personal_data_purged_at TEXT");
     }
+    if (!quoteColumns.some((column) => column.name === "fx_observed_at")) {
+      // A quote keeps when its rate was observed at the source. Older quotes used a configured rate and have none.
+      this.db.exec("ALTER TABLE quote ADD COLUMN fx_observed_at TEXT");
+    }
     const agentKeyColumns = this.db.prepare("PRAGMA table_info(agent_key)").all() as Array<{ name: string }>;
     if (!agentKeyColumns.some((column) => column.name === "expires_at")) {
       // Keys issued before this column keep working without an expiry; new ones get one.
       this.db.exec("ALTER TABLE agent_key ADD COLUMN expires_at TEXT");
     }
+    this.expireLegacyAgentKeys();
     const paymentColumns = this.db.prepare("PRAGMA table_info(payment)").all() as Array<{ name: string }>;
     if (!paymentColumns.some((column) => column.name === "verified_at")) {
       // Set only once Stellar RPC and Horizon both confirmed the transfer; an order needs it.
       this.db.exec("ALTER TABLE payment ADD COLUMN verified_at TEXT");
       this.db.exec("ALTER TABLE payment ADD COLUMN verification_json TEXT");
     }
+    this.ensureUniqueTransactionIndex();
+  }
+
+  /**
+   * Second barrier of the review's P2: the database itself refuses a Stellar transaction on two payments,
+   * whatever the code above it does. Hashes are compared as lowercase hex. If rows that share a hash already
+   * exist the index cannot be built; the service still starts (the check in the code still applies) and says
+   * so loudly, and `transactionIndexStatus` lets doctor report it until an operator resolves those rows.
+   */
+  private ensureUniqueTransactionIndex() {
+    const duplicates = this.duplicateTransactionHashes();
+    if (duplicates.length > 0) {
+      log("error", "payment.transaction_index_missing", { reason: "duplicate_transaction_hashes", amount: duplicates.length });
+      return;
+    }
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS payment_transaction_hash ON payment (lower(stellar_transaction_hash)) WHERE stellar_transaction_hash IS NOT NULL");
+  }
+
+  private duplicateTransactionHashes(): string[] {
+    const rows = this.db.prepare("SELECT lower(stellar_transaction_hash) AS hash FROM payment WHERE stellar_transaction_hash IS NOT NULL GROUP BY lower(stellar_transaction_hash) HAVING COUNT(*) > 1").all() as Array<{ hash: string }>;
+    return rows.map((row) => String(row.hash));
+  }
+
+  /** Whether the unique index over the transaction hash exists, and the hashes that prevent it if not. */
+  transactionIndexStatus(): { unique: boolean; duplicates: string[] } {
+    const index = this.db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'index' AND name = 'payment_transaction_hash'").get() as { present: number } | undefined;
+    return { unique: Boolean(index), duplicates: index ? [] : this.duplicateTransactionHashes() };
+  }
+
+  /**
+   * Keys issued before expiry existed had none, so they never stopped working (review, P12). Each one now
+   * expires LEGACY_AGENT_KEY_DAYS after it was created, and never sooner than LEGACY_AGENT_KEY_MIN_DAYS from
+   * this migration, so no buyer is cut off without time to receive a rotated key. Runs once per key:
+   * afterwards no row has a null expiry. Revoked keys get a date too; they stay revoked.
+   */
+  private expireLegacyAgentKeys(at = new Date()) {
+    const rows = this.db.prepare("SELECT id, created_at FROM agent_key WHERE expires_at IS NULL").all() as Array<{ id: string; created_at: string }>;
+    if (rows.length === 0) return;
+    const day = 24 * 60 * 60_000;
+    const floor = at.getTime() + LEGACY_AGENT_KEY_MIN_DAYS * day;
+    const update = this.db.prepare("UPDATE agent_key SET expires_at = ? WHERE id = ? AND expires_at IS NULL");
+    for (const row of rows) {
+      const created = new Date(String(row.created_at)).getTime();
+      const natural = Number.isNaN(created) ? floor : created + LEGACY_AGENT_KEY_DAYS * day;
+      update.run(new Date(Math.max(natural, floor)).toISOString(), row.id);
+    }
+    log("warn", "agent_key.legacy_expiry_set", { amount: rows.length, reason: `keys without expiry now expire ${LEGACY_AGENT_KEY_DAYS} days after creation, at least ${LEGACY_AGENT_KEY_MIN_DAYS} days from now` });
   }
 
   /**
@@ -385,6 +452,30 @@ export class SetarehDatabase {
     return rows.map((row) => this.agentKeyFromRow(row));
   }
 
+  /** Keys that are not revoked, by id or public prefix (a prefix is random and practically unique, but it is not a constraint). */
+  findAgentKeysByIdOrPrefix(idOrPrefix: string): AgentKeyRecord[] {
+    const rows = this.db.prepare("SELECT * FROM agent_key WHERE (id = ? OR prefix = ?) AND revoked_at IS NULL ORDER BY created_at").all(idOrPrefix, idOrPrefix) as Array<Record<string, unknown>>;
+    return rows.map((row) => this.agentKeyFromRow(row));
+  }
+
+  /** Brings a key's expiry forward; it never extends it. Used by rotation to give the old key a short overlap. */
+  shortenAgentKey(id: string, expiresAt: string) {
+    return this.db.prepare("UPDATE agent_key SET expires_at = ? WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)").run(expiresAt, id, expiresAt).changes === 1;
+  }
+
+  /** Runs `work` in one transaction: all of its writes happen, or none. */
+  transaction<T>(work: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /** Accepts the key id or its public prefix. */
   revokeAgentKey(idOrPrefix: string) {
     return Number(this.db.prepare("UPDATE agent_key SET revoked_at = ? WHERE (id = ? OR prefix = ?) AND revoked_at IS NULL").run(now(), idOrPrefix, idOrPrefix).changes);
@@ -431,9 +522,9 @@ export class SetarehDatabase {
 
   createQuote(input: Omit<QuoteRecord, "createdAt" | "fxSource" | "network"> & { fxSource?: string; network?: string }): QuoteRecord {
     const quote: QuoteRecord = { ...input, network: input.network ?? "stellar:testnet", fxSource: input.fxSource ?? "configured_demo_rate", createdAt: now() };
-    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at, pay_to)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt, quote.payTo ?? null);
+    this.db.prepare(`INSERT INTO quote (id, merchant_id, agent_key_id, network, status, currency_shopify, total_shopify, currency_payment, total_usdc, fx_rate, fx_source, expires_at, shipping_address_json, line_items_json, email, shopify_draft_order_id, idempotency_key, created_at, pay_to, fx_observed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(quote.id, quote.merchantId, quote.agentKeyId ?? null, quote.network, quote.status, quote.currencyShopify, quote.totalShopify, quote.currencyPayment, quote.totalUsdc, quote.fxRate, quote.fxSource, quote.expiresAt, quote.shippingAddressJson, quote.lineItemsJson, quote.email, quote.shopifyDraftOrderId, quote.idempotencyKey, quote.createdAt, quote.payTo ?? null, quote.fxObservedAt ?? null);
     this.recordTransition(quote.id, null, quote.status);
     return quote;
   }
@@ -487,10 +578,16 @@ export class SetarehDatabase {
   }
 
   recordPaymentSettled(input: { quoteId: string; network: string; asset: string; amount: string; payTo: string; paymentPayloadHash: string; transactionHash?: string; receipt: unknown }) {
-    this.db.prepare(`INSERT INTO payment (id, quote_id, network, asset, amount, pay_to, payment_payload_hash, stellar_transaction_hash, facilitator_receipt_json, status, settled_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
-      ON CONFLICT(quote_id) DO UPDATE SET stellar_transaction_hash = excluded.stellar_transaction_hash, facilitator_receipt_json = excluded.facilitator_receipt_json, status = 'settled', settled_at = excluded.settled_at`)
-      .run(randomUUID(), input.quoteId, input.network, input.asset, input.amount, input.payTo, input.paymentPayloadHash, input.transactionHash ?? null, JSON.stringify(input.receipt), now());
+    try {
+      this.db.prepare(`INSERT INTO payment (id, quote_id, network, asset, amount, pay_to, payment_payload_hash, stellar_transaction_hash, facilitator_receipt_json, status, settled_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
+        ON CONFLICT(quote_id) DO UPDATE SET stellar_transaction_hash = excluded.stellar_transaction_hash, facilitator_receipt_json = excluded.facilitator_receipt_json, status = 'settled', settled_at = excluded.settled_at`)
+        .run(randomUUID(), input.quoteId, input.network, input.asset, input.amount, input.payTo, input.paymentPayloadHash, input.transactionHash ?? null, JSON.stringify(input.receipt), now());
+    } catch (error) {
+      // The unique index over the hash refused it: this transaction is already another quote's payment.
+      if (input.transactionHash && error instanceof Error && /UNIQUE constraint failed/i.test(error.message) && /payment_transaction_hash|stellar_transaction_hash/i.test(error.message)) throw new TransactionAlreadyRecordedError(input.transactionHash);
+      throw error;
+    }
     this.updateQuoteStatus(input.quoteId, "payment_settled");
   }
 
@@ -699,6 +796,7 @@ export class SetarehDatabase {
       id: String(row.id), merchantId: String(row.merchant_id), agentKeyId: row.agent_key_id === null || row.agent_key_id === undefined ? null : String(row.agent_key_id), network: String(row.network ?? "stellar:testnet"), status: row.status as QuoteStatus,
       currencyShopify: String(row.currency_shopify), totalShopify: String(row.total_shopify), currencyPayment: String(row.currency_payment), totalUsdc: String(row.total_usdc), fxRate: String(row.fx_rate), fxSource: String(row.fx_source), expiresAt: String(row.expires_at), shippingAddressJson: String(row.shipping_address_json), lineItemsJson: String(row.line_items_json), email: String(row.email), shopifyDraftOrderId: String(row.shopify_draft_order_id), idempotencyKey: String(row.idempotency_key), createdAt: String(row.created_at),
       payTo: row.pay_to === null || row.pay_to === undefined ? null : String(row.pay_to),
+      fxObservedAt: row.fx_observed_at === null || row.fx_observed_at === undefined ? null : String(row.fx_observed_at),
     };
   }
 
