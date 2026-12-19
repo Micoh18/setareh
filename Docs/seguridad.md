@@ -7,9 +7,13 @@ description: Controles implementados, límites del MVP, amenazas tratadas y ries
 
 - La clave privada de la wallet compradora permanece en el runtime del agente.
 - La configuración acepta sólo `stellar:testnet` y `USDC` para el MVP.
-- Un quote congela importe Shopify, importe USDC, tasa y vencimiento. El
-  destinatario no se congela: es la dirección de cobro vigente de su tienda,
-  leída al pagar y al verificar (ver P3 del checklist).
+- Un quote congela importe Shopify, importe USDC, tasa y vencimiento, y desde
+  el 2026-12-10 también la dirección de cobro con que se cotizó (ver P3 y P13
+  en [Cambios posteriores al commit revisado](#cambios-posteriores-al-commit-revisado)).
+- La tasa CLP/USDC de un quote lleva su fuente y la hora en que se observó.
+  Con `SETAREH_FX_MODE=live` sale de una fuente de mercado y una tasa de más
+  de 15 minutos no cotiza nada; una tienda en `stellar:pubnet` nunca se cotiza
+  con la tasa fija de la configuración.
 - Antes de completar Shopify, el backend compara los requisitos liquidados con
   red, activo, destinatario y monto exactos del quote.
 - Cada agente comprador se identifica con una clave ligada a una sola tienda.
@@ -86,6 +90,7 @@ incidente real documentado.
 | Una tienda vende más de lo que quiso exponer (error de precio, agente en bucle) | Topes propios por orden y por día (UTC), comprobados antes de crear nada en Shopify y otra vez con el total real; un exceso responde `402` sin requisitos de pago. | Dentro del tope, cada orden es válida; no hay reembolso automático. |
 | El agente altera datos de la persona compradora sin avisar | Las instrucciones del MCP comprador exigen mostrar el quote completo antes de pedir confirmación y avisar de cualquier corrección. | Depende del modelo que ejecute el agente; no hay validación estructural de que lo mostrado sea lo enviado. |
 | La red cambia de protocolo y el cliente o el servidor dejan de decodificar | SDK de Stellar fijado en una versión mínima y requisito en la guía; ocurrió con el Protocolo 30 el 2026-11-05. Desde el 2026-11-20 el arranque, `doctor -- --verify` y `/health` comparan la versión de protocolo que anuncian RPC y Horizon con la que esta versión probó (30) y avisan si la red va por delante. | El aviso no bloquea pagos: es la señal para hacer una compra de humo antes de aceptar cobros. |
+| La tasa de cambio está vieja o una fuente responde un número absurdo, y un producto se cotiza muy por debajo o muy por encima de su precio | Con tasa en vivo, el quote se rechaza si la tasa tiene más de 15 minutos; una respuesta a más de 25 % de la referencia configurada se descarta y se usa la otra fuente; el quote guarda tasa, fuente y hora. Cubierto por `fx.test.ts`. | Dentro de esa banda una fuente puede equivocarse; son servicios públicos sin SLA; la tasa puede tener hasta 25 minutos al pagar. Con tasa fija (testnet) nada de esto aplica. |
 | Dependencias vulnerables en producción | La CI falla ante cualquier aviso de `npm audit` no aceptado; las excepciones llevan paquete, ruta y fecha de vencimiento. Desde el 2026-11-07 no hay excepciones activas. | El árbol incluye dos copias del SDK de Stellar (la principal y una anidada en la librería x402), que hay que vigilar en cada cambio de protocolo. |
 
 ## Secretos: qué existe y quién lo custodia
@@ -168,13 +173,45 @@ externa**, salvo que la fila lo diga.
 | Ítem | Qué cambió | Prueba (`backend/src`) | Qué sigue sin cubrir |
 | --- | --- | --- | --- |
 | P1 | La verificación exige además que la transferencia venga de quien firmó el pago y que haya cerrado después de crearse el quote (con 120 s de tolerancia de reloj). 2026-12-10 | `settlement-worker.test.ts`: las dos "P1: …". Corrido también contra los dos pagos reales de testnet del 8 de diciembre: se verifican; con otro pagador o con un quote posterior, las dos fuentes los rechazan | La conciliación por búsqueda de eventos aplica la misma regla a cada candidato. Si el pagador no se puede leer de la autorización firmada, esa comprobación se omite. Un facilitador que suplantara a la vez RPC y Horizon sigue fuera de alcance |
-| P2 | Un hash que ya liquidó un quote no liquida otro. 2026-12-03 | `payment-safety.test.ts`: "a transaction hash that already settled one quote cannot settle a second one" | Pendiente de la [segunda revisión](/seguridad/revision-p2/) |
+| P2 | Un hash que ya liquidó un quote no liquida otro (2026-12-03). Desde el 2026-12-18 la base de datos también lo impide: índice único sobre el hash en minúsculas. Si una base ya tuviera un hash repetido, el servicio arranca igual, lo registra como error y `doctor -- --verify` falla hasta que se resuelvan esas filas | `payment-safety.test.ts`: "a transaction hash that already settled one quote cannot settle a second one". `db.test.ts`: las dos "P2, second barrier: …" | El índice no tiene revisión externa. La corrección del 3 de diciembre sigue pendiente de la [segunda revisión](/seguridad/revision-p2/) |
 | P3 y P13 | El quote guarda la dirección de cobro con que se cotizó; el `402`, la verificación y el worker usan esa. Si la tienda cambia su dirección, el quote sin pagar se rechaza con `409` `quote_recipient_changed`. 2026-12-10 | `isolation.test.ts`: "P3/P13: …" | Los quotes anteriores al cambio no tienen dirección guardada y usan la actual de su tienda. Un quote rechazado por cambio de dirección sigue contando para el tope diario hasta que vence (10 minutos) |
 | P6 | El tope diario se vuelve a evaluar al pagar. Un quote rechazado porque el total de Shopify supera un tope ya no deja su borrador en la tienda. 2026-12-10 | `isolation.test.ts`: "P6: …" | El borrado del borrador es de mejor esfuerzo: si Shopify falla al borrarlo, queda y se registra en el log. El tope cuenta cada quote en el día UTC en que se creó, también al pagar: alrededor de la medianoche UTC pueden pagarse en pocos minutos el final del tope de un día y el comienzo del siguiente |
 | P8 | Prueba de que un quote sin pagar de una tienda detenida no se puede pagar. 2026-12-10 | `isolation.test.ts`: "P8: …" | Sin prueba de que un pago en vuelo termina |
 | P9 | El worker pasa a `manual_review` con una transición condicionada, no con una escritura directa: un quote que cambió de estado mientras tanto no se pisa. 2026-12-10 | Las pruebas F14b y F15 siguen en verde | Sin prueba propia de la carrera |
-| P12 | Las claves de agente nuevas vencen a los 90 días (`--days`, de 1 a 366). Una clave vencida responde `401` como una revocada. 2026-12-10 | `isolation.test.ts`: "P12: …" | Las claves emitidas antes no tienen vencimiento hasta que se reemplacen |
+| P12 | Las claves de agente nuevas vencen a los 90 días (`--days`, de 1 a 366). Una clave vencida responde `401` como una revocada (2026-12-10). Desde el 2026-12-18 también vencen las anteriores: al migrar la base reciben 90 días desde su creación, y nunca menos de 14 días desde la migración. `agent-key rotate` emite una clave nueva para la misma tienda y la misma persona; la anterior sigue sirviendo 24 horas por defecto (`--grace-hours`, de 0 a 168; con 0 se revoca en el acto) y la rotación nunca le alarga la vida | `isolation.test.ts`: "P12: …". `agent-keys.test.ts`: las cinco "P12: …" | La rotación la hace el operador a mano y la clave nueva viaja por un canal privado fuera de Setareh. Nada avisa a quien tiene una clave de que está por vencer |
 | P15 | El chequeo de protocolo se repite cada 10 minutos y marca `consistent: false` cuando RPC y Horizon informan versiones distintas; `doctor` lo advierte. 2026-12-10 | `settlement-worker.test.ts`: "protocol preflight …" | Entre dos chequeos pueden pasar hasta 10 minutos. Es un aviso: no bloquea pagos |
+| Tasa de cambio (no es un ítem del informe) | El quote ya no se cotiza con un número escrito en la configuración cuando `SETAREH_FX_MODE=live`: la tasa CLP/USDC se lee de una fuente de mercado, y el quote guarda la tasa, la fuente y la hora en que se observó. Con una tasa de más de 15 minutos no se cotiza (`503` `fx_rate_unavailable`, sin crear nada en Shopify). Una tienda en `stellar:pubnet` nunca se cotiza con la tasa fija (`503` `fx_rate_not_live`) y no se puede mover a pubnet sin tasa en vivo. 2026-12-18 | `fx.test.ts` (12 pruebas). `pubnet.test.ts`: "exchange rate: …" | La tasa se fija al cotizar y el quote vive 10 minutos: al pagar puede tener hasta 25. Las fuentes son dos servicios públicos sin SLA; si las dos fallan más de 15 minutos, no se cotiza. Una tasa a más de 25 % de la referencia configurada se descarta, así que esa referencia hay que mantenerla. Las tiendas de testnet siguen con la tasa fija mientras el despliegue no cambie de modo |
+
+### Cada observación del informe, el commit que la cierra y su prueba
+
+Una fila por observación del [informe del 3 de diciembre](/seguridad/revision-d4/).
+Las pruebas están en `backend/src` y corren en la CI de cada commit de `main`;
+una sola se corre con
+`node ./node_modules/tsx/dist/cli.mjs --test --test-name-pattern="<nombre>" src/<archivo>.test.ts`.
+"Cerrada" quiere decir corregida en el código y con su prueba. **Ninguna de
+estas correcciones ha pasado por una revisión externa**; mientras no la tengan,
+los topes de la red principal no suben.
+
+| Observación del informe | Commit | Prueba | Estado |
+| --- | --- | --- | --- |
+| P2: un mismo hash podía liquidar dos quotes | [`d7e31d7`](https://github.com/Micoh18/setareh/commit/d7e31d7) (comprobación en el código) y [`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) (índice único en la base) | `payment-safety.test.ts`: "a transaction hash that already settled one quote cannot settle a second one". `db.test.ts`: "P2, second barrier: the database itself refuses one Stellar transaction on two payments, whatever its letter case" y "P2, second barrier: a database that already holds a repeated hash still starts, reports it, and gets the index once the rows are resolved" | Cerrada |
+| P1 y P2: no se comprobaba quién pagó ni que la transacción fuera posterior al quote | [`e171151`](https://github.com/Micoh18/setareh/commit/e171151) | `settlement-worker.test.ts`: "P1: a transfer of the right amount to the store that someone else paid is not this quote's payment" y "P1: a transfer that closed before the quote existed is not this quote's payment" | Cerrada |
+| P3 y P13: el destinatario no quedaba fijo en el quote | [`3a4b5ef`](https://github.com/Micoh18/setareh/commit/3a4b5ef) | `isolation.test.ts`: "P3/P13: a quote keeps the payout address it was priced with; if the store changes it, the unpaid quote is refused" | Cerrada |
+| P6: el tope diario no se volvía a evaluar al pagar; borrador huérfano si el total real superaba el tope | [`1b93f15`](https://github.com/Micoh18/setareh/commit/1b93f15) y [`3b63297`](https://github.com/Micoh18/setareh/commit/3b63297) (medianoche UTC) | `isolation.test.ts`: "P6: the daily cap is checked again at payment, and a quote refused on Shopify's total leaves no draft" y "P6: at payment a quote counts on the UTC day it was created, so one made before midnight is not refused after it" | Cerrada |
+| P8: sin prueba de que una tienda detenida no cobra un quote ya creado | [`91bd88f`](https://github.com/Micoh18/setareh/commit/91bd88f) | `isolation.test.ts`: "P8: a store disabled after quoting cannot be paid (409), nothing settles and the other store keeps selling" | Cerrada. Sigue sin prueba de que un pago en vuelo termina |
+| P9: el paso a `manual_review` no era una transición | [`1b93f15`](https://github.com/Micoh18/setareh/commit/1b93f15) | Sin prueba propia de la carrera; las pruebas F14b y F15 de `settlement-worker.test.ts` cubren el camino | Corregida, sin prueba propia |
+| P12: las claves de agente no vencían ni rotaban | [`5e92c09`](https://github.com/Micoh18/setareh/commit/5e92c09) (las nuevas vencen) y [`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) (vencen todas; rotación) | `isolation.test.ts`: "P12: a new agent key expires; …". `agent-keys.test.ts`: "P12: keys issued before expiry existed get one when the database is migrated, and only once", "P12: rotating a key issues a new one for the same store and holder; the old one works through the overlap and no longer" y las otras tres "P12: …" | Cerrada |
+| P15: `/health` mostraba un preflight guardado desde el arranque | [`5e92c09`](https://github.com/Micoh18/setareh/commit/5e92c09) | `settlement-worker.test.ts`: "protocol preflight reports both readers and flags a network newer than the tested version" | Cerrada |
+| `npm run audit:prod` fallaba por `ws` | [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) | El paso "Auditar dependencias de producción" de la CI | Cerrada |
+| El checklist estaba desactualizado en el commit revisado | [PR #35](https://github.com/Micoh18/setareh/pull/35) | No aplica | Cerrada |
+| Fallo intermitente de la primera corrida de `npm test` | Ninguno | No aplica | **Abierta.** No se ha reproducido en la prueba que señaló el revisor |
+| P7 y P16: nunca ejecutados contra la red principal | Ninguno | No aplica | **Abierta** hasta el ensayo en la red principal, que depende de un veredicto favorable |
+
+Fuera del informe, y también necesario para subir los topes: la tasa de cambio
+con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595); `fx.test.ts`, 12 pruebas, y `pubnet.test.ts`:
+"exchange rate: a pubnet store is never quoted with the configured rate, and a
+store is not moved to pubnet without a live one"). Falta un procedimiento
+escrito de devolución, ejecutado una vez.
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 

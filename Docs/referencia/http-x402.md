@@ -7,7 +7,7 @@ Con `PORT=4020`, Setareh expone estos endpoints HTTP:
 
 | Método | Ruta | Uso |
 | --- | --- | --- |
-| `GET` | `/health` | Comprobación de vida, estado del cerrojo de `stellar:pubnet`, red de cada tienda activa (por nombre comercial) y si la API exige claves de agente. |
+| `GET` | `/health` | Comprobación de vida, estado del cerrojo de `stellar:pubnet`, red de cada tienda activa (por nombre comercial), de dónde sale la tasa de cambio y qué antigüedad tiene (`exchangeRate`), y si la API exige claves de agente. |
 | `GET` | `/v1/merchants/:merchantId` | Nombre, estado, red (`payment.network`, `payment.valueNotice`) y topes que se aplican a la tienda de la clave. |
 | `GET` | `/v1/catalog?query=&limit=` | Catálogo de variantes activas. |
 | `GET` | `/v1/availability/:variantId?quantity=` | Stock reconsultado de una variante. |
@@ -53,7 +53,12 @@ del tope por día, responde `402` con `order_limit_exceeded` o
 Si cabe, crea un draft en Shopify y responde `201` con un `quoteId`, totales,
 vencimiento y requisitos del pago. `payment.network` es la red de la tienda en
 ese momento y queda fija en el quote; `payment.valueNotice` la dice en palabras:
-`"USDC de testnet, sin valor"` o `"USDC real"`. Trátalo como un valor sensible operativo:
+`"USDC de testnet, sin valor"` o `"USDC real"`. `exchangeRate` dice con qué
+tasa se cotizó: `usdcPerClp` (el factor exacto: total en CLP por ese número, a
+siete decimales, es `payment.amount`), `clpPerUsdc`, `source` y `observedAt`,
+la hora en que la fuente observó la tasa (`null` si la tasa es la fija de la
+configuración). Hasta el 2026-12-18 ese objeto traía un campo `shopifyPerUsdc`,
+mal nombrado, que ya no existe. Trátalo como un valor sensible operativo:
 no lo publiques con datos de dirección o correo.
 
 ## Pagar `pay-and-place`
@@ -153,6 +158,8 @@ decisión de confianza y debe revisarse antes de cualquier uso fuera del demo.
 | `409` | Quote vencido, ya pagado o no pagable, un pago del mismo quote en curso (`payment_in_progress`), stock no disponible, tienda que no acepta compras (`merchant_not_enabled`), tienda en una red que esta instancia no tiene abierta (`network_not_available`), o quote de una red que su tienda ya no acepta (`quote_network_disabled`, tras el kill-switch: no trae requisitos de pago y no se cobró nada; pide un quote nuevo). |
 | `409` `quote_recipient_changed` | La tienda cambió su dirección de cobro después de crearse el quote. No se cobró nada; hay que pedir un quote nuevo. |
 | `402` `daily_limit_exceeded` al pagar | El tope diario se evalúa otra vez al pagar: puede haberse bajado después de cotizar. No es un desafío de pago. |
+| `503` `fx_rate_unavailable` | No hay una tasa CLP/USDC de menos de 15 minutos (`maxAgeMinutes`). No se creó el quote ni nada en Shopify; se puede reintentar en un minuto. |
+| `503` `fx_rate_not_live` | La tienda está en `stellar:pubnet` y el servicio no tiene tasa en vivo configurada. No se cotiza dinero real con una tasa fija. |
 | `429` | Límite de quotes por clave o por tienda, o demasiados intentos sin clave válida. Trae `Retry-After`. |
 | `500` | Error inesperado; no reintentes un pago a ciegas. Consulta estado y concilia. |
 

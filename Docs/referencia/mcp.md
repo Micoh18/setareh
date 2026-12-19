@@ -29,7 +29,8 @@ Busca variantes activas en Shopify; no cobra, no reserva stock.
 Devuelve productos, variantes, SKU cuando existe y una evaluación de
 disponibilidad. El precio viene en la moneda de la tienda (`price` y
 `currency`) junto con `estimatedUsdc`, una estimación al tipo de cambio
-configurado; el monto que se paga lo fija el quote. `limit` acepta de 1 a 25.
+vigente (`null` si en ese momento no hay tasa); el monto que se paga lo fija
+el quote, que dice con qué tasa, de qué fuente y de qué hora. `limit` acepta de 1 a 25.
 
 ## `check_availability`
 

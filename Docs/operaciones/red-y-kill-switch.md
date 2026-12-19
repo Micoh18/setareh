@@ -104,8 +104,14 @@ pago real, el kill-switch se prueba sobre esa misma tienda (paso 5).
    - `X402_PUBNET_FACILITATOR_API_KEY`, si ese facilitador la exige (va como
      secreto en el gestor del proveedor).
    - `STELLAR_PUBNET_HORIZON_URL` sólo si no usarás el Horizon público de SDF.
+   - `SETAREH_FX_MODE=live`: una tienda en la red principal sólo se cotiza con
+     una tasa CLP/USDC en vivo, con fuente y hora (ver
+     [Configuración](/referencia/configuracion/#setareh-y-quotes)). Revisa que
+     `SETAREH_USDC_PER_CLP` esté cerca del valor de mercado: es la referencia
+     contra la que se descarta una respuesta absurda de la fuente.
 2. `node dist/doctor.js --verify`: con el cerrojo abierto revisa también el
-   facilitador, el RPC y el Horizon de pubnet. Debe terminar con `ok: true`.
+   facilitador, el RPC y el Horizon de pubnet, y que la tasa en vivo responda
+   (`exchangeRate`). Debe terminar con `ok: true`.
 3. La dueña de la tienda crea su cuenta en la red principal con trustline al
    USDC de Circle, y la pone como dirección de cobro en su página de
    configuración. La página la valida en la red de la tienda; mientras la tienda
@@ -118,7 +124,7 @@ pago real, el kill-switch se prueba sobre esa misma tienda (paso 5).
    ```
 
    Antes de cambiar nada comprueba: cerrojo abierto, configuración completa,
-   tienda activa, cuenta de cobro existente **en pubnet** con trustline al USDC
+   tasa en vivo configurada, tienda activa, cuenta de cobro existente **en pubnet** con trustline al USDC
    de pubnet, y que el RPC, el Horizon y el facilitador de pubnet responden y
    dicen ser la red principal. Si algo falla, responde `Refused: …` y la tienda
    sigue donde estaba. Si todo pasa, deja un log `warn`

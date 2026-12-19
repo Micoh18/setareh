@@ -84,6 +84,7 @@ La emite quien opera Setareh:
 ```powershell
 npm.cmd run agent-key -- create --merchant <merchantId> --label "<quién la tiene>" [--days <1-366>]
 npm.cmd run agent-key -- list
+npm.cmd run agent-key -- rotate <id o prefijo> [--days <1-366>] [--grace-hours <0-168>]
 npm.cmd run agent-key -- revoke <id o prefijo>
 ```
 
@@ -91,8 +92,17 @@ La clave se muestra una sola vez y se guarda como hash SHA-256: una copia de
 la base de datos no permite usarla. Vence a los 90 días salvo que se indique
 otro plazo con `--days`; una clave vencida responde `401`, igual que una
 revocada, y `list` muestra `expiresAt` y `expired`. Las claves emitidas antes
-del 10 de diciembre de 2026 no tienen vencimiento. No tiene relación con la wallet: abre la
+del 10 de diciembre de 2026 no tenían vencimiento: lo reciben la primera vez
+que el servicio arranca con esta versión, 90 días desde su creación y nunca
+menos de 14 días desde ese arranque. No tiene relación con la wallet: abre la
 API, no firma pagos.
+
+`rotate` reemplaza una clave vigente: emite otra para la misma tienda y con la
+misma etiqueta, y la muestra una sola vez. La anterior sigue sirviendo 24 horas
+(`--grace-hours`, de 0 a 168) para que dé tiempo a entregar la nueva; con
+`--grace-hours 0` se revoca en el acto, que es lo que corresponde si la clave
+se filtró. La rotación nunca le alarga la vida a la clave anterior. Una clave
+revocada o vencida no se rota: se crea otra con `create`.
 
 ## Setareh y quotes
 
@@ -102,8 +112,13 @@ API, no firma pagos.
 | `SETAREH_BASE_URL` | Recomendada | URL absoluta que recibe la wallet para pagar el endpoint x402. |
 | `SETAREH_HTTP_HOST` | No | Usa `127.0.0.1` localmente; no expongas `0.0.0.0` sin proxy HTTPS. |
 | `SETAREH_MERCHANT_NAME` | No | Nombre visible de la tienda del entorno. |
-| `SETAREH_USDC_PER_CLP` | Sí | Tasa fija de demo usada para convertir el total Shopify a USDC. |
-| `SETAREH_FX_SOURCE` | No | Etiqueta de auditoría de la tasa configurada. |
+| `SETAREH_USDC_PER_CLP` | Sí | USDC por peso chileno. Con tasa fija es la tasa de todo quote; con tasa en vivo es la referencia contra la que se compara lo que responde la fuente. |
+| `SETAREH_FX_SOURCE` | No | Etiqueta de auditoría de la tasa fija. |
+| `SETAREH_FX_MODE` | No | `fixed` (por defecto): la tasa es `SETAREH_USDC_PER_CLP`; sólo sirve para `stellar:testnet`. `live`: la tasa se lee de una fuente de mercado, con su hora. |
+| `SETAREH_FX_SOURCES` | No | Fuentes de la tasa en vivo, en orden: `buda` (mejor oferta de compra del libro USDC-CLP de Buda.com) y `coingecko` (índice, respaldo). Por defecto `buda,coingecko`. |
+| `SETAREH_FX_MAX_AGE_MINUTES` | No | Antigüedad máxima de la tasa para cotizar; por defecto y como máximo `15`. Se puede bajar, no subir. |
+| `SETAREH_FX_REFRESH_SECONDS` | No | Cada cuánto se vuelve a leer la fuente; por defecto `60`. |
+| `SETAREH_FX_MAX_DEVIATION` | No | Una tasa en vivo más lejos que esta fracción de `SETAREH_USDC_PER_CLP` se descarta como error de la fuente; por defecto `0.25` (25 %). |
 | `SETAREH_FLAT_SHIPPING_CLP` | No | Costo fijo de despacho incorporado al draft. |
 | `SETAREH_SHIPPING_TITLE` | No | Nombre del despacho en Shopify. |
 | `SETAREH_MAX_QUOTE_USDC` | No | Tope por orden de la tienda del entorno; por defecto `30`. |
@@ -119,8 +134,20 @@ El tope por día cuenta, desde las 00:00 UTC, lo ya pagado o en curso más los
 quotes vigentes sin pagar. Un quote que lo superaría se rechaza con `402`
 antes de crear nada en Shopify.
 
-La tasa y el total USDC se congelan dentro de cada quote. Si cambian artículos,
-cantidad, dirección, despacho o presupuesto, descarta el quote y crea otro.
+La tasa, su fuente, la hora en que se observó y el total USDC se congelan
+dentro de cada quote. Si cambian artículos, cantidad, dirección, despacho o
+presupuesto, descarta el quote y crea otro.
+
+Con `SETAREH_FX_MODE=live`, cada quote se cotiza con la última tasa leída. Si
+la primera fuente no responde se usa la siguiente; si ninguna responde, sirve
+la última tasa buena mientras tenga menos de 15 minutos, y después no se
+cotiza: `POST /v1/quotes` responde `503` `fx_rate_unavailable` sin crear nada
+en Shopify. La tasa de Buda es la mejor oferta de compra, es decir, los pesos
+que la tienda recibiría por cada USDC si los vendiera en ese momento. Una
+tienda en `stellar:pubnet` nunca se cotiza con la tasa fija, y `merchant
+network … pubnet` se rechaza si el modo no es `live`. `GET /health` muestra en
+`exchangeRate` el modo, la fuente y la antigüedad de la última tasa, y
+`doctor -- --verify` falla si el modo es `live` y ninguna fuente responde.
 
 ## Stellar y x402
 
