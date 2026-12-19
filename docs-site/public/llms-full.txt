@@ -1704,6 +1704,100 @@ instalar la app. Trátala como el secreto más sensible del despliegue.
 - [ ] Secretos sólo en el gestor del proveedor; ninguno en Git, logs ni docs.
 - [ ] CI en verde sobre el commit desplegado y enlace registrado en la evidencia.
 
+## Devoluciones
+
+URL canónica: /operaciones/devoluciones/
+
+Setareh no devuelve dinero. No guarda claves de ninguna tienda ni de ningún
+comprador, así que no puede mover fondos. Una devolución la envía **la persona
+dueña de la tienda, desde la cuenta Stellar donde cobró**, y el operador de
+Setareh le dice a qué cuenta y cuánto.
+
+**Estado actual:** el procedimiento está escrito y el comando que lo prepara
+tiene pruebas, pero **nunca se ha ejecutado una devolución**, ni en testnet ni
+en la red principal. Hasta que se ejecute una vez, esta página es un plan.
+
+## Cuándo corresponde
+
+- La tienda no puede entregar lo que se pagó (sin stock, no despacha a esa dirección).
+- La persona compradora se arrepiente y la tienda acepta, según su propia política.
+- El pago quedó confirmado en la red, pero la orden no se pudo crear en Shopify y
+  el quote terminó en `manual_review` (ver [Estados y recuperación](/operaciones/estados-y-recuperacion/)).
+
+No corresponde si el pago no está confirmado. Un quote en `payment_unknown` o
+`payment_submitted` se resuelve primero; no se devuelve dinero que nadie vio llegar.
+
+## 1. El operador prepara los datos
+
+```bash
+# dentro de la instancia desplegada
+node dist/refund-plan.js <quoteId>
+# en local, desde backend/
+npm run refund-plan -- <quoteId>
+```
+
+Sólo lee la base. Responde con la red, el activo, el monto pagado, la cuenta de
+la tienda que recibió (`sendFrom`), la cuenta de quien compró (`sendTo`), un memo
+y el hash del pago original. Se niega si el pago no existe, si no está
+verificado en Stellar RPC y en Horizon, o si no quedó registrado quién firmó.
+
+`sendTo` es la cuenta que **firmó** el pago. No es la cuenta de origen
+(`sourceAccount`) de la transacción: ésa es la del facilitador, que sólo envía
+la transacción a la red y paga la comisión. Una devolución enviada ahí no le
+llega a quien compró y no se puede recuperar.
+
+## 2. Comprobar antes de enviar
+
+- Abrir el hash original en Horizon y confirmar que el monto y las dos cuentas
+  coinciden con lo que dice el comando.
+- Confirmar que la cuenta de quien compró sigue existiendo y acepta USDC. Si
+  cerró su cuenta o quitó el activo, el pago de devolución falla sin mover nada;
+  en ese caso se le pide una cuenta nueva por el mismo canal en que compró, y
+  la tienda deja constancia de que el cambio lo pidió esa persona.
+- Confirmar la red. Una compra de `stellar:testnet` se devuelve en testnet; una
+  de `stellar:pubnet`, en la red principal.
+
+## 3. La tienda envía
+
+Desde su wallet, con la cuenta `sendFrom`, un pago normal de Stellar:
+
+| Campo | Valor |
+| --- | --- |
+| Destino | `sendTo` |
+| Activo | USDC de Circle (`asset.issuer` en la respuesta del comando) |
+| Monto | `amountPaid` para una devolución total |
+| Memo (texto) | `memo`, por ejemplo `Devolucion #1020` |
+
+Se devuelven **los mismos USDC que se pagaron**, no los pesos de la orden
+convertidos a la tasa de hoy. Si la devolución es parcial, el monto es la misma
+proporción de `amountPaid` que la parte devuelta representa del total en pesos
+de la orden. La comisión de red la paga la tienda, en XLM.
+
+## 4. Verificar y registrar
+
+1. Abrir el hash de la devolución en Horizon: origen `sendFrom`, destino
+   `sendTo`, monto y activo correctos, en la red correcta.
+2. En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
+   stock si corresponde. El pago no pasó por una pasarela de Shopify, así que
+   ese reembolso sólo queda anotado: no mueve dinero. Escribir en la nota de la
+   orden el hash de la devolución.
+3. Avisar a quien compró, con el hash.
+4. El operador guarda el `quoteId`, el número de orden, los dos hashes, el
+   monto y la fecha.
+
+## Lo que este procedimiento no hace
+
+- **Setareh no registra la devolución.** La orden sigue en `created` y
+  `GET /v1/orders/…` la sigue mostrando pagada. El registro es el de la tienda
+  en Shopify y el del operador.
+- **No libera el tope diario.** Una compra devuelta sigue contando para el tope
+  del día de la tienda.
+- **No hay plazo ni garantía.** Si la tienda no envía, Setareh no puede
+  obligarla ni devolver por ella. No hay custodia ni retención del pago.
+- **No es automático ni reversible.** Un pago de Stellar confirmado no se
+  deshace; un error en el destino o en el monto se corrige con otro pago, si
+  quien lo recibió quiere devolverlo.
+
 ## Estados y recuperación
 
 URL canónica: /operaciones/estados-y-recuperacion/
@@ -2930,7 +3024,7 @@ incidente real documentado.
 | El facilitador no responde o responde `504` **después de haber enviado la transacción** | El quote queda en `payment_unknown`, bloqueado para nuevos pagos. Desde el 2026-11-20 un proceso interno lo concilia contra la red cada 30 segundos sin operador: si encuentra la transferencia, la verifica en Stellar RPC y en Horizon y crea la orden; si la autorización firmada expiró sin transferencia, lo cierra como impago; si en cinco minutos no hay decisión, lo deja en `manual_review`. `reconcile:payment` sigue existiendo para el caso manual (con `--tx` si el RPC ya no tiene el historial). Ocurrió el 2026-11-05 y el 2026-11-08. | El facilitador público no tiene SLA; un pago que la red no muestra en cinco minutos termina igualmente con una persona. |
 | Facilitador o RPC suplantados afirman un settlement que no ocurrió | Ninguna orden se crea por la respuesta del facilitador sola: el hash se consulta en Stellar RPC **y** en Horizon, y ambos deben mostrar una transferencia USDC del monto exacto al comercio en el mismo ledger. Un hash de otra red se rechaza en el acto; un hash con otro monto, fallido o que una de las dos fuentes contradice deja el quote en `manual_review`; un hash que ninguna fuente ve todavía espera hasta cinco minutos y después se escala. | Si RPC y Horizon fueran suplantados a la vez (o la URL de ambos en el servidor), la verificación no lo detectaría. Las URLs son configuración del servidor. No se comprueba quién pagó ni que la transacción sea posterior al quote: una transferencia del monto exacto a la tienda que Setareh nunca registró podría presentarse como pago. Un hash que ya liquidó otro quote se rechaza desde el 2026-12-03 (P2 del checklist). |
 | Shopify no responde o limita las llamadas | Cada llamada tiene un plazo; las lecturas reintentan con backoff acotado y `Retry-After`; crear y completar drafts no se reintenta nunca. | Un timeout al completar el draft deja el quote en `manual_review` hasta conciliar con `reconcile:order`. |
-| Shopify falla después de un settlement válido | Se conserva evidencia y el estado pasa a `manual_review`; el runbook impide reintentar el pago a ciegas. | No hay reembolso automático. |
+| Shopify falla después de un settlement válido | Se conserva evidencia y el estado pasa a `manual_review`; el runbook impide reintentar el pago a ciegas. | No hay reembolso automático: la devolución la envía la tienda a mano ([Devoluciones](/operaciones/devoluciones/)), y Setareh no puede obligarla. |
 | Se filtran claves, datos personales o receipts | Lista permitida y filtros en los logs; respuestas `500` genéricas; `get_order_status` entrega un resumen; CI revisa los docs; [política de logs y retención](/operaciones/logs-y-retencion/). | La purga automática de correo y dirección espera 30 días (quote vencido) o 90 (orden creada) y no toca quotes en revisión; snapshots del proveedor contienen la base; sin gestor de secretos ni DLP. |
 | Instalación OAuth falsificada, repetida o con permisos insuficientes | El callback exige firma HMAC de Shopify, dominio `*.myshopify.com` anclado al configurado y un `state` de un solo uso que vence en 10 minutos; se verifican los scopes concedidos; los tokens se guardan cifrados. | Quien controle el entorno del servidor puede descifrar los tokens. |
 | Suplantación ante la persona dueña: alguien le envía un enlace de otra app haciéndose pasar por Setareh | El enlace legítimo lleva a la pantalla de permisos de Shopify con la app registrada y los scopes publicados; la [guía](/comercios/shopify/) dice qué no se pide nunca. | Setareh no puede impedir que quien administra la tienda apruebe otra app; el control es la guía y el canal privado. |
@@ -3063,8 +3157,10 @@ los topes de la red principal no suben.
 Fuera del informe, y también necesario para subir los topes: la tasa de cambio
 con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) y [`d4cdd44`](https://github.com/Micoh18/setareh/commit/d4cdd44afe68dac49e783902443d42c9130b7f08); `fx.test.ts`, 18 pruebas, y `pubnet.test.ts`:
 "exchange rate: a pubnet store is never quoted with the configured rate, and a
-store is not moved to pubnet without a live one"). Falta un procedimiento
-escrito de devolución, ejecutado una vez.
+store is not moved to pubnet without a live one"). El procedimiento de
+devolución está escrito ([Devoluciones](/operaciones/devoluciones/); el comando
+que lo prepara, `refund-plan`, tiene cuatro pruebas en `refund-plan.test.ts`),
+pero todavía no se ha ejecutado ninguna devolución.
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 

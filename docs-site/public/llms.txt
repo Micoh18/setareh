@@ -14,6 +14,7 @@ Documentación pública de Setareh, infraestructura de comercio verificable para
 - [Evidencia pública de referencia](/evidencia/): Trazas verificables del entorno de referencia y límites de lo que demuestran.
 - [Documentación de Setareh](/): Consulta catálogo, fija un quote, liquida USDC testnet y crea una orden Shopify verificable.
 - [Despliegue y release](/operaciones/despliegue/): Cómo publicar la API HTTP de Setareh de forma repetible, sin compartir secretos.
+- [Devoluciones](/operaciones/devoluciones/): Cómo se devuelve a mano un pago en USDC, quién lo hace y qué queda registrado.
 - [Estados y recuperación](/operaciones/estados-y-recuperacion/): Cómo interpretar una compra y conciliarla de forma segura sin duplicar pagos u órdenes.
 - [Logs y retención de datos](/operaciones/logs-y-retencion/): Qué escribe Setareh en sus logs, qué redacta, dónde se guarda cada dato y por cuánto tiempo.
 - [Métricas](/operaciones/metricas/): Qué mide Setareh en el camino quote → pago → orden y cómo leerlo.
