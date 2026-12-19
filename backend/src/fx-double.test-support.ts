@@ -7,6 +7,7 @@ export function liveFxDouble(usdcPerClp: number, source = "double:usdc-clp"): Fx
   let last: FxRate | undefined;
   return {
     live: true,
+    maxAgeMs: 15 * 60_000,
     current: async (now = new Date()) => (last = { usdcPerClp, source, observedAt: now.toISOString() }),
     status: () => ({ mode: "live", sources: [source], maxAgeMinutes: 15, last: last ? { source, observedAt: last.observedAt, ageSeconds: 0, clpPerUsdc: Number((1 / usdcPerClp).toFixed(4)) } : null }),
   };

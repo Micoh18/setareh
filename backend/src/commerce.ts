@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SetarehConfig } from "./config.js";
-import { SetarehDatabase, merchantIdFromShop, type MerchantRecord, type QuoteRecord } from "./db.js";
+import { SetarehDatabase, TransactionAlreadyRecordedError, merchantIdFromShop, type MerchantRecord, type QuoteRecord } from "./db.js";
 import { rpc } from "@stellar/stellar-sdk";
 import { FX_MAX_AGE_MINUTES, FxRateUnavailableError, createFxProvider, type FxRate, type FxRateProvider } from "./fx.js";
 import { log } from "./log.js";
@@ -278,8 +278,12 @@ export class CommerceService {
       return await this.fx.current();
     } catch (error) {
       if (!(error instanceof FxRateUnavailableError)) throw error;
-      throw new CommerceError("fx_rate_unavailable", `No CLP/USDC rate newer than ${error.maxAgeMinutes} minutes is available, so no quote was created. Nothing was charged; retry in a minute.`, 503, { maxAgeMinutes: error.maxAgeMinutes, meaning: `No hay una tasa de cambio CLP/USDC de menos de ${error.maxAgeMinutes} minutos, así que no se creó la cotización. No se cobró nada: inténtalo de nuevo en un minuto.` });
+      throw this.rateUnavailable(error.maxAgeMinutes);
     }
+  }
+
+  private rateUnavailable(maxAgeMinutes: number) {
+    return new CommerceError("fx_rate_unavailable", `No CLP/USDC rate newer than ${maxAgeMinutes} minutes is available, so no quote was created. Nothing was charged; retry in a minute.`, 503, { maxAgeMinutes, meaning: `No hay una tasa de cambio CLP/USDC de menos de ${maxAgeMinutes} minutos, así que no se creó la cotización. No se cobró nada: inténtalo de nuevo en un minuto.` });
   }
 
   async checkAvailability(merchantId: string, variantId: string, quantity: number) {
@@ -322,6 +326,8 @@ export class CommerceService {
     let current: MerchantRecord;
     try {
       current = this.sellingMerchant(merchant.id);
+      // Shopify took its time and the rate crossed the limit meanwhile: no quote is created with a rate older than that.
+      if (rate.observedAt && this.fx.maxAgeMs !== null && Date.now() - new Date(rate.observedAt).getTime() > this.fx.maxAgeMs) throw this.rateUnavailable(this.fx.maxAgeMs / 60_000);
       // The store moved to another network while Shopify was answering: this rate was read for the old one.
       if (current.network !== merchant.network) throw new CommerceError("network_not_available", "This store's payment network changed while the quote was being created. Nothing was charged; create a new quote.", 409, { network: current.network });
       this.assertWithinLimits(current, totalUsdc);
@@ -443,13 +449,22 @@ export class CommerceService {
     if (quote.status !== "payment_submitted") throw new Error("Quote is not in a submitted payment state.");
     // One transaction settles one quote: a facilitator that reports another quote's hash pays for nothing new.
     const owner = payment.transactionHash ? this.db.getQuoteIdByTransaction(payment.transactionHash) : undefined;
-    if (owner && owner !== quoteId) {
-      // Kept as an attempt, not a payment: the operator needs the reported hash and the signed transfer to find out what moved.
+    // Kept as an attempt, not a payment: the operator needs the reported hash and the signed transfer to find out what moved.
+    const keepAttempt = (claimedBy: string) => {
       const transfer = this.signedTransfer(quoteId, payment.payload);
-      this.db.recordPaymentAttempt({ quoteId, outcome: "unknown", errorReason: `transaction_claimed_by:${owner}`.slice(0, 200), facilitatorTransaction: payment.transactionHash ?? null, payer: transfer?.from ?? null, amount: transfer ? transfer.amount.toString() : null, payTo: transfer?.to ?? null, signatureExpirationLedger: transfer?.signatureExpirationLedger ?? null });
+      this.db.recordPaymentAttempt({ quoteId, outcome: "unknown", errorReason: `transaction_claimed_by:${claimedBy}`.slice(0, 200), facilitatorTransaction: payment.transactionHash ?? null, payer: transfer?.from ?? null, amount: transfer ? transfer.amount.toString() : null, payTo: transfer?.to ?? null, signatureExpirationLedger: transfer?.signatureExpirationLedger ?? null });
+    };
+    if (owner && owner !== quoteId) {
+      keepAttempt(owner);
       throw new Error(`Transaction already settles quote ${owner}.`);
     }
-    this.db.recordPaymentSettled({ quoteId, network: quote.network, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: createHash("sha256").update(JSON.stringify(payment.payload)).digest("hex"), transactionHash: payment.transactionHash, receipt: payment.receipt });
+    try {
+      this.db.recordPaymentSettled({ quoteId, network: quote.network, asset: this.config.stellarAsset, amount: quote.totalUsdc, payTo: this.recipientFor(quote), paymentPayloadHash: createHash("sha256").update(JSON.stringify(payment.payload)).digest("hex"), transactionHash: payment.transactionHash, receipt: payment.receipt });
+    } catch (error) {
+      // The lookup above let it through and the database's unique index did not: same outcome, same record.
+      if (error instanceof TransactionAlreadyRecordedError) keepAttempt("another_quote");
+      throw error;
+    }
   }
 
   /** A settlement succeeded on-chain but could not be recorded; keep the quote out of every automatic path. */

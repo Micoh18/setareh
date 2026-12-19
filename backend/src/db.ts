@@ -266,11 +266,11 @@ export class SetarehDatabase {
       log("error", "payment.transaction_index_missing", { reason: "duplicate_transaction_hashes", amount: duplicates.length });
       return;
     }
-    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS payment_transaction_hash ON payment (lower(stellar_transaction_hash)) WHERE stellar_transaction_hash IS NOT NULL");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS payment_transaction_hash ON payment (lower(stellar_transaction_hash)) WHERE stellar_transaction_hash IS NOT NULL AND stellar_transaction_hash <> ''");
   }
 
   private duplicateTransactionHashes(): string[] {
-    const rows = this.db.prepare("SELECT lower(stellar_transaction_hash) AS hash FROM payment WHERE stellar_transaction_hash IS NOT NULL GROUP BY lower(stellar_transaction_hash) HAVING COUNT(*) > 1").all() as Array<{ hash: string }>;
+    const rows = this.db.prepare("SELECT lower(stellar_transaction_hash) AS hash FROM payment WHERE stellar_transaction_hash IS NOT NULL AND stellar_transaction_hash <> '' GROUP BY lower(stellar_transaction_hash) HAVING COUNT(*) > 1").all() as Array<{ hash: string }>;
     return rows.map((row) => String(row.hash));
   }
 
@@ -578,14 +578,16 @@ export class SetarehDatabase {
   }
 
   recordPaymentSettled(input: { quoteId: string; network: string; asset: string; amount: string; payTo: string; paymentPayloadHash: string; transactionHash?: string; receipt: unknown }) {
+    // A facilitator that reports success with an empty hash reported no hash: stored as none, never as a value two payments could share.
+    const transactionHash = input.transactionHash?.trim() || null;
     try {
       this.db.prepare(`INSERT INTO payment (id, quote_id, network, asset, amount, pay_to, payment_payload_hash, stellar_transaction_hash, facilitator_receipt_json, status, settled_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?)
         ON CONFLICT(quote_id) DO UPDATE SET stellar_transaction_hash = excluded.stellar_transaction_hash, facilitator_receipt_json = excluded.facilitator_receipt_json, status = 'settled', settled_at = excluded.settled_at`)
-        .run(randomUUID(), input.quoteId, input.network, input.asset, input.amount, input.payTo, input.paymentPayloadHash, input.transactionHash ?? null, JSON.stringify(input.receipt), now());
+        .run(randomUUID(), input.quoteId, input.network, input.asset, input.amount, input.payTo, input.paymentPayloadHash, transactionHash, JSON.stringify(input.receipt), now());
     } catch (error) {
       // The unique index over the hash refused it: this transaction is already another quote's payment.
-      if (input.transactionHash && error instanceof Error && /UNIQUE constraint failed/i.test(error.message) && /payment_transaction_hash|stellar_transaction_hash/i.test(error.message)) throw new TransactionAlreadyRecordedError(input.transactionHash);
+      if (transactionHash && error instanceof Error && /UNIQUE constraint failed/i.test(error.message) && /payment_transaction_hash|stellar_transaction_hash/i.test(error.message)) throw new TransactionAlreadyRecordedError(transactionHash);
       throw error;
     }
     this.updateQuoteStatus(input.quoteId, "payment_settled");

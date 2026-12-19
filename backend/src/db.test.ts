@@ -257,3 +257,37 @@ test("P2, second barrier: a database that already holds a repeated hash still st
     healed.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("P2, second barrier: a settlement reported with an empty hash is stored without one, and two of them do not collide", () => {
+  const { database, directory } = fixture();
+  try {
+    for (const id of ["a", "b", "c"]) { database.createQuote(quote(id)); database.updateQuoteStatus(id, "payment_submitted"); }
+    const settle = (quoteId: string, transactionHash: string) => database.recordPaymentSettled({ quoteId, network: "stellar:testnet", asset: "USDC", amount: "10.000000", payTo: "GTEST", paymentPayloadHash: quoteId, transactionHash, receipt: {} });
+    settle("a", "");
+    settle("b", "");
+    settle("c", "   ");
+    for (const id of ["a", "b", "c"]) assert.equal(database.getPayment(id)?.stellar_transaction_hash, null, "no hash, not an empty one");
+    assert.deepEqual(database.transactionIndexStatus(), { unique: true, duplicates: [] });
+    assert.equal(database.getQuoteIdByTransaction(""), undefined);
+  } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("P2, second barrier: if the index is what stops a repeated hash, the quote keeps the attempt with the reported hash and no payment", () => {
+  const { database, directory } = fixture();
+  try {
+    const service = new CommerceService({ databasePath: join(directory, "test.db"), merchantName: "Micohstore", agentAuth: "off", stellarNetwork: "stellar:testnet", stellarAsset: "USDC", stellarMerchantAddress: "GTEST", facilitatorUrl: "https://example.test", maxQuoteUsdc: 30, quoteTtlMinutes: 10, usdcPerClp: 0.001 }, database, { domain: "micohstore.myshopify.com" } as any, confirmingChain("GTEST", 100_000_000n));
+    const hash = "ef".repeat(32);
+    const payload = (id: string) => ({ accepted: { network: "stellar:testnet", asset: USDC_TESTNET_ADDRESS, payTo: "GTEST", amount: "100000000" }, payload: { id } });
+    for (const id of ["paid", "replay"]) { database.createQuote({ ...quote(id), payTo: "GTEST" }); database.updateQuoteStatus(id, "payment_submitted"); }
+    service.recordSettlement("paid", { payload: payload("paid"), receipt: {}, transactionHash: hash });
+    // The code's own lookup is taken out of the way: only the database stands between the replayed hash and a second payment.
+    database.getQuoteIdByTransaction = () => undefined;
+    assert.throws(() => service.recordSettlement("replay", { payload: payload("replay"), receipt: {}, transactionHash: hash }), TransactionAlreadyRecordedError);
+    assert.equal(database.getPayment("replay"), undefined);
+    assert.equal(database.getQuote("replay")?.status, "payment_submitted", "not settled; the HTTP layer holds it for manual review");
+    const attempt = database.getLatestPaymentAttempt("replay");
+    assert.equal(attempt?.outcome, "unknown");
+    assert.equal(attempt?.errorReason, "transaction_claimed_by:another_quote");
+    assert.equal(attempt?.facilitatorTransaction, hash);
+  } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+});
