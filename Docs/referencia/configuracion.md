@@ -118,7 +118,7 @@ revocada o vencida no se rota: se crea otra con `create`.
 | `SETAREH_FX_SOURCES` | No | Fuentes de la tasa en vivo, en orden: `buda` (mejor oferta de compra del libro USDC-CLP de Buda.com) y `coingecko` (índice, respaldo). Por defecto `buda,coingecko`. |
 | `SETAREH_FX_MAX_AGE_MINUTES` | No | Antigüedad máxima de la tasa para cotizar; por defecto y como máximo `15`. Se puede bajar, no subir. |
 | `SETAREH_FX_REFRESH_SECONDS` | No | Cada cuánto se vuelve a leer la fuente; por defecto `60`. |
-| `SETAREH_FX_MAX_DEVIATION` | No | Una tasa en vivo más lejos que esta fracción de `SETAREH_USDC_PER_CLP` se descarta como error de la fuente; por defecto `0.25` (25 %). |
+| `SETAREH_FX_MAX_DEVIATION` | No | Una tasa en vivo más lejos que esta fracción de `SETAREH_USDC_PER_CLP` se descarta como error de la fuente; por defecto `0.25` (25 %), medido igual hacia arriba y hacia abajo. |
 | `SETAREH_FLAT_SHIPPING_CLP` | No | Costo fijo de despacho incorporado al draft. |
 | `SETAREH_SHIPPING_TITLE` | No | Nombre del despacho en Shopify. |
 | `SETAREH_MAX_QUOTE_USDC` | No | Tope por orden de la tienda del entorno; por defecto `30`. |
@@ -138,12 +138,16 @@ La tasa, su fuente, la hora en que se observó y el total USDC se congelan
 dentro de cada quote. Si cambian artículos, cantidad, dirección, despacho o
 presupuesto, descarta el quote y crea otro.
 
-Con `SETAREH_FX_MODE=live`, cada quote se cotiza con la última tasa leída. Si
-la primera fuente no responde se usa la siguiente; si ninguna responde, sirve
-la última tasa buena mientras tenga menos de 15 minutos, y después no se
-cotiza: `POST /v1/quotes` responde `503` `fx_rate_unavailable` sin crear nada
-en Shopify. La tasa de Buda es la mejor oferta de compra, es decir, los pesos
-que la tienda recibiría por cada USDC si los vendiera en ese momento. Una
+Con `SETAREH_FX_MODE=live`, cada quote se cotiza con la última tasa leída. En
+cada lectura se consultan todas las fuentes: cotiza la primera de la lista que
+responda bien, y si dos responden y difieren en más de 3 %, no cotiza ninguna.
+Si ninguna sirve, vale la última tasa buena mientras tenga menos de 15 minutos,
+y después no se cotiza: `POST /v1/quotes` responde `503` `fx_rate_unavailable`
+sin crear nada en Shopify. La tasa de Buda es la mejor oferta de compra, es
+decir, los pesos que la tienda recibiría por cada USDC si los vendiera en ese
+momento; exige que el libro tenga compra y venta a no más de 3 % una de otra, y
+nunca usa el precio de la última transacción. Las fuentes se leen como mucho
+una vez por intervalo de refresco, y cada 10 segundos mientras ninguna sirva. Una
 tienda en `stellar:pubnet` nunca se cotiza con la tasa fija, y `merchant
 network … pubnet` se rechaza si el modo no es `live`. `GET /health` muestra en
 `exchangeRate` el modo, la fuente y la antigüedad de la última tasa, y

@@ -24,7 +24,7 @@ npm.cmd test
 
 Completa en `.env` las credenciales Shopify, la dirección pública Stellar receptora y un tipo de cambio de demo `SETAREH_USDC_PER_CLP`. No uses una wallet con fondos reales.
 
-`SETAREH_FX_SOURCE` etiqueta la fuente de ese tipo de cambio; ambos valores quedan congelados dentro de cada quote. Con `SETAREH_FX_MODE=live` la tasa se lee de una fuente de mercado (Buda, con CoinGecko de respaldo), el quote guarda además la hora en que se observó, y una tasa de más de 15 minutos no cotiza nada; `SETAREH_USDC_PER_CLP` pasa a ser la referencia contra la que se descarta una respuesta absurda. Una tienda en `stellar:pubnet` exige ese modo.
+`SETAREH_FX_SOURCE` etiqueta la fuente de ese tipo de cambio; ambos valores quedan congelados dentro de cada quote. Con `SETAREH_FX_MODE=live` la tasa se lee de dos fuentes de mercado (Buda, y CoinGecko como respaldo y segunda opinión), el quote guarda además la hora en que se observó, y una tasa de más de 15 minutos no cotiza nada; `SETAREH_USDC_PER_CLP` pasa a ser la referencia contra la que se descarta una respuesta absurda. Una tienda en `stellar:pubnet` exige ese modo.
 
 Para el MVP, `SETAREH_FLAT_SHIPPING_CLP` define un despacho fijo opcional: se añade al draft de Shopify y queda incluido en el total y el quote. No se promete cálculo automático de tarifas de Shopify.
 
