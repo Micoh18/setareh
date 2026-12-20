@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { StrKey } from "@stellar/stellar-sdk";
 import { DEFAULT_PUBNET_HORIZON_URL, DEFAULT_TESTNET_HORIZON_URL, DEFAULT_TESTNET_RPC_URL } from "@x402/stellar";
+import { FX_MAX_AGE_MINUTES, FX_SOURCE_NAMES, type FxSourceName } from "./fx.js";
 import { PUBNET_LOCK_OPEN } from "./networks.js";
 
 function required(name: string): string {
@@ -52,8 +53,17 @@ export type SetarehConfig = {
   /** Wrong or missing keys tolerated per client address and hour before answering 429. */
   authFailuresPerHour?: number;
   quoteTtlMinutes: number;
+  /**
+   * USDC for one Chilean peso, written in the configuration. With a fixed rate it prices every quote (testnet
+   * only); with a live rate it is the reference a source's answer is checked against.
+   */
   usdcPerClp: number;
   fxSource?: string;
+  /**
+   * Where a quote's rate comes from (fx.ts). "fixed" is the configured number; "live" reads a market source
+   * and refuses to quote with a rate older than `maxAgeMinutes`. Absent means fixed.
+   */
+  fx?: { mode: "fixed" | "live"; sources: FxSourceName[]; maxAgeMinutes: number; refreshSeconds: number; maxDeviation: number };
   shippingFlatClp?: number;
   shippingTitle?: string;
   port?: number;
@@ -94,6 +104,20 @@ function agentAuthMode(): "required" | "off" {
   return value;
 }
 
+function fxSettings(): NonNullable<SetarehConfig["fx"]> {
+  const mode = (process.env.SETAREH_FX_MODE ?? "fixed").trim().toLowerCase();
+  if (mode !== "fixed" && mode !== "live") throw new Error("SETAREH_FX_MODE must be fixed or live.");
+  const sources = (process.env.SETAREH_FX_SOURCES ?? FX_SOURCE_NAMES.join(",")).split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
+  const unknown = sources.filter((name) => !(FX_SOURCE_NAMES as readonly string[]).includes(name));
+  if (unknown.length > 0 || sources.length === 0) throw new Error(`SETAREH_FX_SOURCES must list one or more of: ${FX_SOURCE_NAMES.join(", ")}.`);
+  const maxAgeMinutes = decimal("SETAREH_FX_MAX_AGE_MINUTES", FX_MAX_AGE_MINUTES);
+  // The limit is a public commitment; the configuration may make it stricter, never looser.
+  if (maxAgeMinutes > FX_MAX_AGE_MINUTES) throw new Error(`SETAREH_FX_MAX_AGE_MINUTES cannot be more than ${FX_MAX_AGE_MINUTES}.`);
+  const maxDeviation = decimal("SETAREH_FX_MAX_DEVIATION", 0.25);
+  if (maxDeviation >= 1) throw new Error("SETAREH_FX_MAX_DEVIATION is a fraction below 1 (0.25 means 25 %).");
+  return { mode, sources: sources as FxSourceName[], maxAgeMinutes, refreshSeconds: decimal("SETAREH_FX_REFRESH_SECONDS", 60), maxDeviation };
+}
+
 export function loadConfig(): SetarehConfig {
   const network = process.env.STELLAR_NETWORK ?? "stellar:testnet";
   if (network !== "stellar:testnet") {
@@ -132,6 +156,7 @@ export function loadConfig(): SetarehConfig {
     quoteTtlMinutes: decimal("QUOTE_TTL_MINUTES", 10),
     usdcPerClp: decimal("SETAREH_USDC_PER_CLP"),
     fxSource: process.env.SETAREH_FX_SOURCE ?? "configured_demo_rate",
+    fx: fxSettings(),
     shippingFlatClp: nonNegativeDecimal("SETAREH_FLAT_SHIPPING_CLP", 0),
     shippingTitle: process.env.SETAREH_SHIPPING_TITLE ?? "Despacho Setareh",
     port,

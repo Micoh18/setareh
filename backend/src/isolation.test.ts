@@ -340,7 +340,7 @@ test("agent keys are stored as hashes and never written to the log", async () =>
   } finally { restore(); await run.close(); }
 });
 
-test("P12: a new agent key expires; an expired key answers 401 like a revoked one, and older keys without expiry keep working", async () => {
+test("P12: a new agent key expires; an expired key answers 401 like a revoked one, and a key written without expiry works until the next start dates it", async () => {
   const run = await harness();
   try {
     assert.ok(run.keyRecordA.expiresAt, "a new key has an expiry");
@@ -352,7 +352,7 @@ test("P12: a new agent key expires; an expired key answers 401 like a revoked on
     assert.equal(expired.status, 401);
     assert.equal(await errorCode(expired), "invalid_agent_key");
 
-    // A key from before expiry existed: no date, still valid.
+    // A row without a date (as every key was before expiry existed) is valid; agent-keys.test.ts shows the migration dating it.
     const legacy = "sak_0a0b0c0d_" + "L".repeat(43);
     run.database.createAgentKey({ id: "legacy-key", merchantId: "tienda-a", label: "anterior", prefix: "0a0b0c0d", keyHash: hashAgentKey(legacy) });
     assert.equal((await run.quote(legacy)).status, 201);

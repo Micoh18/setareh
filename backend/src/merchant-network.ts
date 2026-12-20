@@ -133,6 +133,8 @@ export async function switchMerchantNetwork(input: NetworkSwitchInput): Promise<
   if (input.confirm !== merchant.id) throw new Error(`Moving a store to stellar:pubnet moves real money. Repeat the store id to confirm: npm run merchant -- network ${merchant.id} pubnet --confirm ${merchant.id}`);
   const gate = networkOpen(config, PUBNET);
   if (!gate.open) throw new Error(`Refused: ${gate.detail}`);
+  // Real money is never priced with the configured number: without a live rate every quote of this store would be refused.
+  if (config.fx?.mode !== "live") throw new Error("Refused: SETAREH_FX_MODE is not live. A store on stellar:pubnet is quoted only with a live CLP/USDC rate; set SETAREH_FX_MODE=live, restart the service and check it with doctor -- --verify.");
   if (!merchant.stellarRecipient || merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null) throw new Error("Refused: this store has not finished its setup (payout address and caps).");
   if (merchant.status !== "active") throw new Error(`Refused: the store is ${merchant.status}.`);
   if (from === PUBNET) return { changed: false, merchantId: merchant.id, from, network: PUBNET, operator, effectiveCaps: effectiveCaps(merchant) };

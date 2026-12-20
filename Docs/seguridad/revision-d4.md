@@ -120,7 +120,7 @@ y por reproducir P2 en vez de darlo por bueno.
 | P6: el tope diario no se vuelve a evaluar al pagar; draft huérfano si el total real supera el estimado | **Corregida** el 2026-12-10: el tope diario se reevalúa al pagar y el borrador se borra. Sin revisión externa todavía |
 | P8: sin prueba automática de que una tienda deshabilitada no paga un quote ya creado | **Corregida** el 2026-12-10: prueba "P8" en `isolation.test.ts`. Sigue sin prueba de que un pago en vuelo termina |
 | P9: el escalamiento a `manual_review` no pasa por una transición | **Corregida** el 2026-12-10 |
-| P12: las claves de agente no vencen | **Corregida** el 2026-12-10 para las claves nuevas (90 días); las anteriores no vencen hasta reemplazarlas |
+| P12: las claves de agente no vencen | **Corregida** el 2026-12-10 para las claves nuevas (90 días) y el 2026-12-18 para las anteriores, que reciben vencimiento al migrar la base; desde esa fecha una clave se puede rotar con un comando. Sin revisión externa todavía |
 | P15: `/health` muestra un preflight guardado desde el arranque y no marca versiones distintas entre RPC y Horizon | **Corregida** el 2026-12-10: el chequeo se repite cada 10 minutos y marca versiones distintas |
 | P7 y P16: nunca ejecutados contra pubnet | De acuerdo. No se ejecutan mientras el veredicto sea "no aprobado" |
 
@@ -167,11 +167,16 @@ está en [Cambios posteriores al commit revisado](/seguridad/#cambios-posteriore
 | 9 | P6: el tope diario se evalúa otra vez al pagar; sin borrador huérfano | Hecho el 2026-12-10 |
 | 10 | P9: paso a `manual_review` por transición | Hecho el 2026-12-10 |
 | 11 | P15: chequeo de protocolo repetido y aviso si RPC y Horizon difieren | Hecho el 2026-12-10 |
-| 12 | P12: claves de agente con vencimiento | Hecho el 2026-12-10 para las claves nuevas |
+| 12 | P12: claves de agente con vencimiento | Hecho el 2026-12-10 para las claves nuevas y el 2026-12-18 para las anteriores, con rotación por comando |
 | 13 | Fallo intermitente de la primera corrida de `npm test`: identificar la causa o declarar que no se reprodujo en 20 corridas seguidas | Pendiente, 2027-01-29 |
+| 14 | P2: índice único sobre el hash de transacción en la base, como segunda barrera | Hecho el 2026-12-18 |
+
+La tabla con el commit que cierra cada observación y el nombre de su prueba
+está en [Cada observación del informe, el commit que la cierra y su prueba](/seguridad/#cada-observación-del-informe-el-commit-que-la-cierra-y-su-prueba).
 
 No se suben los topes de 5 y 20 USDC sin que alguien externo haya revisado los
-puntos 7 a 9.
+puntos 7 a 9, 12 y 14, y la tasa de cambio con fuente y hora (2026-12-18), que
+no es una observación del informe pero decide cuánto se cobra.
 
 Mientras los puntos 2 y 6 no estén cerrados, las dos tiendas se quedan en
 `stellar:testnet` y el cerrojo de la red principal sigue cerrado.

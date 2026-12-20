@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
-import { SetarehDatabase } from "./db.js";
+import { SetarehDatabase, TransactionAlreadyRecordedError } from "./db.js";
 import { CommerceService } from "./commerce.js";
 import { confirmingChain } from "./chain-double.test-support.js";
 
@@ -162,7 +162,7 @@ test("freezes configured demo shipping in the Shopify draft and quote", async ()
     assert.deepEqual(shippingLine, { title: "Despacho Santiago", price: 1500 });
     assert.deepEqual(quote.shopifyDraftOrder.shipping, { title: "Despacho Santiago", amount: "1500.00" });
     assert.equal(quote.shopifyDraftOrder.total, "11500.00");
-    assert.deepEqual(quote.exchangeRate, { shopifyPerUsdc: "0.001", source: "configured_demo_rate" });
+    assert.deepEqual(quote.exchangeRate, { base: "CLP", usdcPerClp: "0.001", clpPerUsdc: "1000.0000", source: "configured_demo_rate", observedAt: null, maxAgeMinutes: null });
   } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -206,5 +206,88 @@ test("purges buyer email, address and raw receipt only after the retention windo
     assert.equal(database.getQuote("unknown")?.email, "buyer@example.com");
     // Idempotent: nothing left to purge.
     assert.deepEqual(database.purgePersonalData({ expiredAfterDays: 30, orderedAfterDays: 90, now: new Date(Date.now() + 100 * day), apply: true }), []);
+  } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("P2, second barrier: the database itself refuses one Stellar transaction on two payments, whatever its letter case", () => {
+  const { database, directory } = fixture();
+  try {
+    const hash = "ab".repeat(32);
+    const settle = (quoteId: string, transactionHash?: string) => database.recordPaymentSettled({ quoteId, network: "stellar:testnet", asset: "USDC", amount: "10.000000", payTo: "GTEST", paymentPayloadHash: quoteId, transactionHash, receipt: {} });
+    for (const id of ["first", "second", "third", "fourth"]) { database.createQuote(quote(id)); database.updateQuoteStatus(id, "payment_submitted"); }
+    assert.deepEqual(database.transactionIndexStatus(), { unique: true, duplicates: [] });
+    settle("first", hash);
+    assert.throws(() => settle("second", hash.toUpperCase()), TransactionAlreadyRecordedError);
+    assert.equal(database.getPayment("second"), undefined, "no payment row was written for the second quote");
+    assert.equal(database.getQuote("second")?.status, "payment_submitted", "and it was not marked as settled");
+    assert.equal(database.getQuoteIdByTransaction(hash), "first");
+    // The same quote may record its own hash again (the facilitator answered twice), and quotes without a hash do not collide.
+    settle("first", hash);
+    settle("third");
+    settle("fourth");
+    assert.equal(database.getQuote("fourth")?.status, "payment_settled");
+  } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("P2, second barrier: a database that already holds a repeated hash still starts, reports it, and gets the index once the rows are resolved", () => {
+  const directory = mkdtempSync(join(tmpdir(), "setareh-index-"));
+  const path = join(directory, "setareh.db");
+  try {
+    const first = new SetarehDatabase(path);
+    first.upsertMerchant({ id: "micohstore", name: "Micohstore", shopDomain: "micohstore.myshopify.com", stellarRecipient: "GTEST" });
+    for (const id of ["one", "two"]) first.createQuote(quote(id));
+    first.close();
+    // The state the review reproduced before the fix: two payments with one hash, written with no index in the way.
+    const raw = new DatabaseSync(path);
+    raw.exec("DROP INDEX payment_transaction_hash");
+    const insert = raw.prepare("INSERT INTO payment (id, quote_id, network, asset, amount, pay_to, stellar_transaction_hash, status) VALUES (?, ?, 'stellar:testnet', 'USDC', '10', 'GTEST', ?, 'settled')");
+    insert.run("p1", "one", "CD".repeat(32));
+    insert.run("p2", "two", "cd".repeat(32));
+    raw.close();
+
+    const started = new SetarehDatabase(path);
+    assert.deepEqual(started.transactionIndexStatus(), { unique: false, duplicates: ["cd".repeat(32)] }, "it starts and names the hash that prevents the index");
+    started.close();
+
+    const fixing = new DatabaseSync(path);
+    fixing.exec("UPDATE payment SET stellar_transaction_hash = NULL WHERE id = 'p2'");
+    fixing.close();
+    const healed = new SetarehDatabase(path);
+    assert.deepEqual(healed.transactionIndexStatus(), { unique: true, duplicates: [] });
+    healed.close();
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("P2, second barrier: a settlement reported with an empty hash is stored without one, and two of them do not collide", () => {
+  const { database, directory } = fixture();
+  try {
+    for (const id of ["a", "b", "c"]) { database.createQuote(quote(id)); database.updateQuoteStatus(id, "payment_submitted"); }
+    const settle = (quoteId: string, transactionHash: string) => database.recordPaymentSettled({ quoteId, network: "stellar:testnet", asset: "USDC", amount: "10.000000", payTo: "GTEST", paymentPayloadHash: quoteId, transactionHash, receipt: {} });
+    settle("a", "");
+    settle("b", "");
+    settle("c", "   ");
+    for (const id of ["a", "b", "c"]) assert.equal(database.getPayment(id)?.stellar_transaction_hash, null, "no hash, not an empty one");
+    assert.deepEqual(database.transactionIndexStatus(), { unique: true, duplicates: [] });
+    assert.equal(database.getQuoteIdByTransaction(""), undefined);
+  } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("P2, second barrier: if the index is what stops a repeated hash, the quote keeps the attempt with the reported hash and no payment", () => {
+  const { database, directory } = fixture();
+  try {
+    const service = new CommerceService({ databasePath: join(directory, "test.db"), merchantName: "Micohstore", agentAuth: "off", stellarNetwork: "stellar:testnet", stellarAsset: "USDC", stellarMerchantAddress: "GTEST", facilitatorUrl: "https://example.test", maxQuoteUsdc: 30, quoteTtlMinutes: 10, usdcPerClp: 0.001 }, database, { domain: "micohstore.myshopify.com" } as any, confirmingChain("GTEST", 100_000_000n));
+    const hash = "ef".repeat(32);
+    const payload = (id: string) => ({ accepted: { network: "stellar:testnet", asset: USDC_TESTNET_ADDRESS, payTo: "GTEST", amount: "100000000" }, payload: { id } });
+    for (const id of ["paid", "replay"]) { database.createQuote({ ...quote(id), payTo: "GTEST" }); database.updateQuoteStatus(id, "payment_submitted"); }
+    service.recordSettlement("paid", { payload: payload("paid"), receipt: {}, transactionHash: hash });
+    // The code's own lookup is taken out of the way: only the database stands between the replayed hash and a second payment.
+    database.getQuoteIdByTransaction = () => undefined;
+    assert.throws(() => service.recordSettlement("replay", { payload: payload("replay"), receipt: {}, transactionHash: hash }), TransactionAlreadyRecordedError);
+    assert.equal(database.getPayment("replay"), undefined);
+    assert.equal(database.getQuote("replay")?.status, "payment_submitted", "not settled; the HTTP layer holds it for manual review");
+    const attempt = database.getLatestPaymentAttempt("replay");
+    assert.equal(attempt?.outcome, "unknown");
+    assert.equal(attempt?.errorReason, "transaction_claimed_by:another_quote");
+    assert.equal(attempt?.facilitatorTransaction, hash);
   } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
 });

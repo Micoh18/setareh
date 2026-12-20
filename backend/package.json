@@ -18,6 +18,7 @@
     "reconcile:draft": "node ./node_modules/tsx/dist/cli.mjs src/reconcile-draft.ts",
     "reconcile:order": "node ./node_modules/tsx/dist/cli.mjs src/reconcile-order.ts",
     "reconcile:payment": "node ./node_modules/tsx/dist/cli.mjs src/reconcile-payment.ts",
+    "refund-plan": "node ./node_modules/tsx/dist/cli.mjs src/refund-plan.ts",
     "reconcile:stuck": "node ./node_modules/tsx/dist/cli.mjs src/reconcile-stuck.ts",
     "metrics": "node ./node_modules/tsx/dist/cli.mjs src/metrics.ts",
     "purge": "node ./node_modules/tsx/dist/cli.mjs src/purge.ts",

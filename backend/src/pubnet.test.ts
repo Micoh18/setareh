@@ -14,6 +14,8 @@ import { SetarehDatabase } from "./db.js";
 import { createHttpApp } from "./http.js";
 import { captureLogs } from "./log.js";
 import { switchMerchantNetwork, type PubnetProbes } from "./merchant-network.js";
+import { fixedFxProvider, type FxRateProvider } from "./fx.js";
+import { liveFxDouble } from "./fx-double.test-support.js";
 import { setupFormPage, validateSetupForm, type RecipientChecker } from "./merchant-setup.js";
 import { PUBNET, PUBNET_HARD_CAPS, TESTNET, type StellarNetwork } from "./networks.js";
 import { runSettlementTick } from "./settlement-worker.js";
@@ -89,14 +91,16 @@ async function harness(options: { pubnetAllowed?: boolean; capsP?: { maxOrderUsd
   const config: SetarehConfig = {
     databasePath: dbPath, merchantName: "unused", agentAuth: "off", stellarNetwork: "stellar:testnet", stellarAsset: "USDC", stellarMerchantAddress: addressT,
     facilitatorUrl: facilitators[TESTNET].url, maxQuoteUsdc: 30, quoteTtlMinutes: 10, usdcPerClp: 0.001, verification: { attempts: 2, delayMs: 10 },
+    // Pubnet is quoted only with a live rate; the double answers the same number without touching the network.
+    fx: { mode: "live", sources: ["buda"], maxAgeMinutes: 15, refreshSeconds: 60, maxDeviation: 0.25 },
     pubnetAllowed: options.pubnetAllowed ?? true, pubnet: { rpcUrl: "http://pubnet-rpc.invalid", horizonUrl: "http://pubnet-horizon.invalid", facilitatorUrl: facilitators[PUBNET].url },
   };
   const directoryOfStores = { clientFor: (merchant: { id: string }) => stores[merchant.id as keyof typeof stores].client as any };
   const servers: Array<ReturnType<ReturnType<typeof createHttpApp>["listen"]>> = [];
 
   /** A running service on this database; a second one with another configuration stands for a restart. */
-  async function start(overrides: Partial<SetarehConfig> = {}) {
-    const service = new CommerceService({ ...config, ...overrides }, database, directoryOfStores, chain);
+  async function start(overrides: Partial<SetarehConfig> = {}, fx: FxRateProvider = liveFxDouble(0.001)) {
+    const service = new CommerceService({ ...config, ...overrides }, database, directoryOfStores, chain, fx);
     const server = createHttpApp(service).listen(0, "127.0.0.1");
     servers.push(server);
     await new Promise<void>((resolve) => server.on("listening", resolve));
@@ -478,4 +482,34 @@ test("migration: a database with the current schema starts and every existing qu
       raw.close();
     } finally { reopened.close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("exchange rate: a pubnet store is never quoted with the configured rate, and a store is not moved to pubnet without a live one", async () => {
+  const run = await harness();
+  try {
+    const app = await run.start({}, fixedFxProvider(0.001));
+    const refused = await app.quote("tienda-canario");
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers.get("payment-required"), null);
+    const error = await errorOf(refused);
+    assert.equal(error.code, "fx_rate_not_live");
+    assert.match(String(error.meaning), /tasa fija/);
+    assert.equal(run.stores["tienda-canario"].calls.createDraftOrder, 0, "nothing was created in Shopify");
+    assert.equal((await app.quote("tienda-prueba")).status, 201, "a testnet store is still quoted with the configured rate");
+
+    const fixed = { ...run.config, fx: { ...run.config.fx!, mode: "fixed" as const } };
+    await assert.rejects(switchMerchantNetwork({ db: run.database, config: fixed, merchantId: "tienda-prueba", target: PUBNET, confirm: "tienda-prueba", operator: "prueba", checkRecipient: okRecipient, probes: okProbes }), /SETAREH_FX_MODE is not live/);
+    await assert.rejects(switchMerchantNetwork({ db: run.database, config: { ...run.config, fx: undefined }, merchantId: "tienda-prueba", target: PUBNET, confirm: "tienda-prueba", operator: "prueba", checkRecipient: okRecipient, probes: okProbes }), /SETAREH_FX_MODE is not live/);
+    assert.equal(run.database.getMerchant("tienda-prueba")?.network, TESTNET);
+
+    const live = await run.start();
+    const quoted = await live.quote("tienda-canario");
+    assert.equal(quoted.status, 201, "with a live rate the same store quotes");
+    const body = (await quoted.json()) as { exchangeRate: { source: string; observedAt: string | null } };
+    assert.equal(body.exchangeRate.source, "double:usdc-clp");
+    assert.ok(body.exchangeRate.observedAt);
+    const health = (await (await fetch(`${live.base}/health`)).json()) as { exchangeRate: { mode: string; last: { source: string } | null } };
+    assert.equal(health.exchangeRate.mode, "live");
+    assert.equal(health.exchangeRate.last?.source, "double:usdc-clp");
+  } finally { await run.close(); }
 });

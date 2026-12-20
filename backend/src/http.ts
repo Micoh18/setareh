@@ -224,6 +224,8 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
       stores: service.db.listMerchants().filter((merchant) => merchant.status === "active").map((merchant) => ({ name: merchant.name, network: merchant.network, selling: networkOpen(service.config, merchant.network).open })),
       settlement: { verification: "rpc+horizon", worker: service.config.settlementWorker?.enabled === false ? "off" : "on" },
       protocol: protocol ? { known: protocol.known, rpc: protocol.rpc.protocolVersion, horizon: protocol.horizon.protocolVersion, supported: protocol.supported, consistent: protocol.consistent, checkedAt: protocol.checkedAt } : null,
+      // Where quotes get their CLP → USDC rate and how old the last one read is. A live rate older than the limit prices nothing.
+      exchangeRate: service.fx.status(),
       agentAuth,
     });
   });
