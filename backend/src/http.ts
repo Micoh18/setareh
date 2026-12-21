@@ -9,6 +9,7 @@ import { CommerceError, CommerceService, asNetwork } from "./commerce.js";
 import { MerchantIdTakenError, type AgentKeyRecord } from "./db.js";
 import { correlationIdFrom, errorMessage, log, withCorrelation } from "./log.js";
 import { SETUP_PATH, SHOPIFY_SETUP_PATH, consumeSetupToken, createNetworkRecipientChecker, createSetupLink, echoableRecipient, findSetupToken, setupFormPage, setupLinkGonePage, setupMessagePage, validateSetupForm, type RecipientChecker, type SetupPath } from "./merchant-setup.js";
+import { createPanel, type Panel, type PanelOptions } from "./panel.js";
 import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missingPubnetSettings, networkOpen, valueNotice, type NetworkEndpoints, type StellarNetwork } from "./networks.js";
 import { DEFAULT_QUOTE_RATE_LIMITS, SlidingWindowLimiter, clientKey, type QuoteRateLimits } from "./rate-limit.js";
 import { SHOPIFY_CALLBACK_PATH, SHOPIFY_INSTALL_PATH, SHOPIFY_UNINSTALLED_WEBHOOK_PATH, ShopifyOAuth, ShopifyOAuthError, isValidShopDomain, verifyQueryHmac, verifyWebhookHmac } from "./shopify-oauth.js";
@@ -160,7 +161,7 @@ function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: Shop
  * `/shopify/setup` is where Shopify's OAuth callback sends an owner; `/setup` is where an operator's link
  * for a native store points, and it is served whether or not this instance has Shopify configured.
  */
-function registerSetupRoutes(app: ReturnType<typeof express>, path: SetupPath, service: CommerceService, checkRecipient: RecipientChecker) {
+function registerSetupRoutes(app: ReturnType<typeof express>, path: SetupPath, service: CommerceService, checkRecipient: RecipientChecker, panel: Panel) {
   const platformOf = (lookup: ReturnType<typeof findSetupToken>) => {
     if (!lookup) return path === SETUP_PATH ? "native" as const : "shopify" as const;
     return service.db.getMerchantByShop(lookup.shop)?.platform ?? (isValidShopDomain(lookup.shop) ? "shopify" : "native");
@@ -193,6 +194,13 @@ function registerSetupRoutes(app: ReturnType<typeof express>, path: SetupPath, s
       // Spent only now, on a valid save: a typo does not cost the owner a new link (a trip through Shopify, or a request to the operator).
       if (!consumeSetupToken(service.db, body.token)) return gone(response, findSetupToken(service.db, body.token));
       const saved = service.db.completeMerchantSetup({ shopDomain: pending.shop, ...form });
+      // A native store is run from Setareh's own panel, so its owner goes straight in: the link that was just
+      // spent is the same proof of ownership a login link is. The redirect leaves the token out of the address bar.
+      // A form another site posted saves the setup as before but opens no session (the page below is shown).
+      if (saved.platform === "native" && panel.enter(request, response, saved.id, "setup")) {
+        setupHeaders(response);
+        return response.redirect(303, "/panel?bienvenida=1");
+      }
       return setupHeaders(response).status(200).send(setupMessagePage("Tu tienda quedó activa", `${saved.name} ya puede recibir compras de agentes: hasta ${saved.maxOrderUsdc} USDC por orden y ${saved.maxDayUsdc} USDC por día. Puedes cerrar esta ventana.`));
     } catch (error) {
       log("error", "merchant.setup_failed", { message: errorMessage(error) });
@@ -209,6 +217,8 @@ export type HttpAppOptions = {
   agentAuth?: "required" | "off";
   /** Overridable for tests; production asks the Horizon of the store's network whether the address exists and trusts its USDC. */
   checkRecipient?: RecipientChecker;
+  /** The store panel's limits; the configuration's when absent. */
+  panel?: PanelOptions;
 };
 
 export function createHttpApp(service: CommerceService, options: HttpAppOptions = {}) {
@@ -222,7 +232,7 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
     response.set("X-Request-Id", correlationId);
     response.on("finish", () => withCorrelation(correlationId, () => log(response.statusCode >= 500 ? "error" : "info", "http.request", {
       method: request.method, route: routeLabel(request.path), httpStatus: response.statusCode, durationMs: Math.round(performance.now() - startedAt),
-      merchantId: (request.agentKey as AgentKeyRecord | undefined)?.merchantId, agentKey: (request.agentKey as AgentKeyRecord | undefined)?.prefix,
+      merchantId: (request.agentKey as AgentKeyRecord | undefined)?.merchantId ?? (request.panelMerchantId as string | undefined), agentKey: (request.agentKey as AgentKeyRecord | undefined)?.prefix,
     })));
     withCorrelation(correlationId, next);
   });
@@ -235,12 +245,15 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
   const authFailures = new SlidingWindowLimiter(service.config.authFailuresPerHour ?? 30, 3_600_000, service.db, "auth:failed");
 
   const checkRecipient = options.checkRecipient ?? createNetworkRecipientChecker(service.config);
+  const panel = createPanel(service, options.panel ?? service.config.panel);
   if (options.shopifyOAuth) {
     registerShopifyOAuthRoutes(app, options.shopifyOAuth, service);
-    registerSetupRoutes(app, SHOPIFY_SETUP_PATH, service, checkRecipient);
+    registerSetupRoutes(app, SHOPIFY_SETUP_PATH, service, checkRecipient, panel);
   }
   // A native store's owner reaches the same page with no Shopify anywhere in this instance.
-  registerSetupRoutes(app, SETUP_PATH, service, checkRecipient);
+  registerSetupRoutes(app, SETUP_PATH, service, checkRecipient, panel);
+  // The panel of native stores: its own pages, forms and errors, all under /panel and none of it JSON.
+  panel.register(app);
   app.use(express.json({ limit: "64kb" }));
 
   app.get("/health", (_request: any, response: any) => {

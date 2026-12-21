@@ -111,9 +111,14 @@ test("setup-link issues a native store's link, which opens a page without Shopif
       assert.equal((await app.submit(token, { ...fields, name: "<b>x</b>" })).status, 422);
       assert.equal(app.db.getMerchant(STORE)?.status, "pending_setup", "a refused save spends nothing and activates nothing");
 
-      const saved = await app.submit(token, fields);
-      assert.equal(saved.status, 200);
-      const done = await saved.text();
+      // A native store's owner is taken from the saved page straight into the store's panel, already in session.
+      const saved = await fetch(`${app.base}/setup`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token, ...fields }) });
+      assert.equal(saved.status, 303);
+      assert.equal(saved.headers.get("location"), "/panel?bienvenida=1", "a clean address: the spent token is not in it");
+      assert.equal(saved.headers.get("cache-control"), "no-store");
+      const sessionCookie = saved.headers.getSetCookie().find((value) => value.startsWith("setareh_panel="))!;
+      assert.match(sessionCookie, /; Path=\/panel; .*HttpOnly; SameSite=Lax/);
+      const done = await (await fetch(`${app.base}/panel?bienvenida=1`, { headers: { Cookie: sessionCookie.split(";")[0] } })).text();
       assert.match(done, /quedó activa/);
       assert.doesNotMatch(done, /shopify/i);
       const active = app.db.getMerchant(STORE)!;

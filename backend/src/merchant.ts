@@ -11,6 +11,7 @@ import { effectiveCaps, networkOpen } from "./networks.js";
 import { SETUP_PATH, SETUP_TOKEN_TTL_MS, createSetupLink, validateStoreName } from "./merchant-setup.js";
 import { tokenCipherFromEnvironment } from "./token-cipher.js";
 import { parseWooCommerceCredentials, readWooCommerceCredentialsFile, registerWooCommerceStore, replaceWooCommerceCredentials, type WooCommerceCredentials } from "./woocommerce-store.js";
+import { PANEL_LOGIN_MAX_TTL_MS, PANEL_LOGIN_TTL_MS, createPanelLink } from "./panel-session.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
 
@@ -32,6 +33,11 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  *                                                replaces the REST API key of a WooCommerce store; its address stays
  *   npm run merchant -- setup-link <merchantId>
  *                                                native and WooCommerce stores: prints the single-use link to the store's setup page
+ *   npm run merchant -- panel-link <merchantId> [--minutes <n>]
+ *                                                native stores only: prints a single-use link that opens the store's panel
+ *                                                (catalog, orders); valid one hour unless --minutes says otherwise
+ *   npm run merchant -- panel-link <merchantId> --revoke <merchantId>
+ *                                                ends every open panel session of the store and cancels its unused links
  * The payout address is deliberately not settable here: it is the store's own, entered on its setup page.
  * That holds for a native store too: `create-native` leaves it pending_setup, with no address and no caps,
  * and `setup-link` only prints the link to the page where its owner types them. The operator sends that link
@@ -50,7 +56,7 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  * stops applying to it (the start log warns when the two differ). A store owner who goes through the
  * setup page again can still change it, since the form starts from the current name.
  */
-const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | create-woocommerce <id> --name "<name>" --url https://<store> [--credentials-file <path>] [--skip-check] (consumer key and secret on standard input, one per line) | woocommerce-credentials <merchantId> [--credentials-file <path>] [--skip-check] | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
+const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | create-woocommerce <id> --name "<name>" --url https://<store> [--credentials-file <path>] [--skip-check] (consumer key and secret on standard input, one per line) | woocommerce-credentials <merchantId> [--credentials-file <path>] [--skip-check] | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId> | panel-link <merchantId> [--minutes <n>] | panel-link <merchantId> --revoke <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
 
 const [command, ...rest] = process.argv.slice(2);
 /** Options that stand alone: what follows one of them is not its value. */
@@ -181,6 +187,36 @@ try {
       ...(merchant.status === "disabled" ? ["This store is disabled: saving the page activates it again."] : []),
     ];
     process.stdout.write(`${JSON.stringify({ issued: true, merchant: merchant.id, name: merchant.name, status: merchant.status, link: `${origin ?? ""}${path}`, expiresAt: new Date(issuedAt + SETUP_TOKEN_TTL_MS).toISOString(), singleUse: true, notes }, null, 2)}\n`);
+  } else if (command === "panel-link") {
+    if (!target) throw new Error(USAGE);
+    const merchant = database.getMerchant(target);
+    if (!merchant) throw new Error(`Merchant ${target} is not registered. Run: npm run merchant -- list`);
+    // A Shopify store is run from Shopify's own admin; there is nothing of it in the panel.
+    if (merchant.platform !== "native") throw new Error(`Store ${merchant.id} is on ${merchant.platform}: the panel only serves native stores.`);
+    if (rest.includes("--revoke")) {
+      // The id is typed twice, as for a change of network: this throws the owner out of a panel they may be using.
+      if (option("revoke") !== merchant.id) throw new Error(`To end every panel session of this store, repeat its id: npm run merchant -- panel-link ${merchant.id} --revoke ${merchant.id}`);
+      const ended = database.revokePanelSessions(merchant.id);
+      log("warn", "panel.sessions_revoked", { merchantId: merchant.id, amount: ended, operator: operatorName() });
+      process.stdout.write(`${JSON.stringify({ revoked: true, merchant: merchant.id, sessionsEnded: ended, note: "Unused panel links of this store were cancelled too. The owner needs a new link to enter again." }, null, 2)}\n`);
+    } else {
+      // The panel shows orders and changes prices; a store that never finished its setup has neither, and enters through its setup link.
+      if (merchant.status === "pending_setup") throw new Error(`Store ${merchant.id} has not finished its setup. Send its owner the setup link instead (npm run merchant -- setup-link ${merchant.id}): saving that page opens the panel.`);
+      const minutesText = option("minutes");
+      const minutes = minutesText === undefined ? PANEL_LOGIN_TTL_MS / 60_000 : Number(minutesText);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes * 60_000 > PANEL_LOGIN_MAX_TTL_MS) throw new Error(`--minutes must be a whole number between 1 and ${PANEL_LOGIN_MAX_TTL_MS / 60_000}.`);
+      const issuedAt = Date.now();
+      const path = createPanelLink(database, merchant.id, issuedAt, minutes * 60_000);
+      log("warn", "panel.link_issued", { merchantId: merchant.id, status: merchant.status, operator: operatorName() });
+      const origin = config.baseUrl?.replace(/\/+$/, "");
+      const notes = [
+        "Send this link to the store's owner and to nobody else: whoever opens it can change the store's prices and stock and read its orders, with the buyers' addresses. It works once, and a new link cancels this one.",
+        "It cannot change where the store's money goes: that takes a setup link (npm run merchant -- setup-link).",
+        ...(origin ? [] : ["SETAREH_BASE_URL is not set, so this is only the path: put the service's public address in front of it."]),
+        ...(merchant.status === "disabled" ? ["This store is disabled: its owner can enter and edit, but nobody can buy until it is enabled."] : []),
+      ];
+      process.stdout.write(`${JSON.stringify({ issued: true, merchant: merchant.id, name: merchant.name, status: merchant.status, link: `${origin ?? ""}${path}`, expiresAt: new Date(issuedAt + minutes * 60_000).toISOString(), singleUse: true, openSessions: database.countPanelSessions(merchant.id), notes }, null, 2)}\n`);
+    }
   } else {
     throw new Error(USAGE);
   }
