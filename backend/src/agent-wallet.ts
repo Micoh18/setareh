@@ -130,7 +130,7 @@ export async function checkSetup(env: AgentEnv, options: { fetchImpl?: typeof fe
       try {
         // The cheapest authenticated call: it proves the key is live without touching the store.
         const response = await fetchImpl(new URL("/v1/orders/agent-key-check", env.apiUrl), { headers: agentAuthorization(env), signal: AbortSignal.timeout(10_000) });
-        add("SETAREH_AGENT_KEY", response.status !== 401 && response.status !== 429, response.status === 401 ? "La API rechazó la clave de agente: fue revocada o está mal copiada" : response.status === 429 ? "Demasiados intentos con una clave inválida; espera una hora" : "Clave de agente aceptada por la API");
+        add("SETAREH_AGENT_KEY", response.status !== 401 && response.status !== 429, response.status === 401 ? "La API rechazó la clave de agente: fue revocada, venció o está mal copiada" : response.status === 429 ? "Demasiados intentos con una clave inválida; espera una hora" : "Clave de agente aceptada por la API");
       } catch (error) {
         add("SETAREH_AGENT_KEY", false, `No se pudo comprobar la clave de agente: ${(error as Error).message}`);
       }
@@ -158,7 +158,7 @@ export async function checkSetup(env: AgentEnv, options: { fetchImpl?: typeof fe
 }
 
 export type PayOutcome =
-  | { outcome: "created"; httpStatus: number; order: unknown }
+  | { outcome: "created"; httpStatus: number; order: unknown; recoveredFrom?: "connection_lost"; meaning?: string }
   | { outcome: "pending_verification"; httpStatus: number; order: unknown; meaning: string }
   | { outcome: "refused_locally"; message: string; meaning: string }
   | { outcome: "rejected_before_payment"; httpStatus: number; message: string; meaning: string }
@@ -198,7 +198,7 @@ function decodePaymentRequired(response: Response) {
  * and the local spending limit, and only then signs and retries. Any non-402 answer to the first
  * request means nothing was signed; this is how a repeated quote is rejected (409).
  */
-export async function payQuote(input: { apiUrl: string; quoteId: string; secret: string; maxUsdc: number; agentKey?: string; network?: StellarNetwork; rpcUrl?: string; fetchImpl?: typeof fetch }): Promise<PayOutcome> {
+export async function payQuote(input: { apiUrl: string; quoteId: string; secret: string; maxUsdc: number; agentKey?: string; network?: StellarNetwork; rpcUrl?: string; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void> }): Promise<PayOutcome> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const endpoint = new URL(`/v1/quotes/${input.quoteId}/pay-and-place`, input.apiUrl).toString();
   // The agent key travels on both requests: the unpaid one that asks for the challenge and the signed retry.
@@ -222,16 +222,53 @@ export async function payQuote(input: { apiUrl: string; quoteId: string; secret:
   });
   let response: Response;
   try {
-    response = await wrapFetchWithPayment(fetchImpl, client)(endpoint, request);
+    // Setareh answers a paid request in about ten seconds. Without a limit, an answer lost on the way
+    // leaves the person waiting until some proxy closes the connection, a minute or more later.
+    response = await wrapFetchWithPayment(fetchImpl, client)(endpoint, { ...request, signal: AbortSignal.timeout(PAID_REQUEST_TIMEOUT_MS) });
   } catch (error) {
     // The signed request may have reached Setareh and settled even though no answer came back
-    // (a dropped connection reads as "fetch failed"). Say so in the outcome, not as a bare throw,
-    // so the agent checks the order status instead of quoting again.
-    return { outcome: "failed_after_payment_attempt", httpStatus: 0, message: error instanceof Error ? error.message : String(error), meaning: describePayOutcome("failed_after_payment_attempt", 0) };
+    // (a dropped connection reads as "fetch failed"). Ask Setareh what happened to the quote before
+    // answering: an order that exists is a purchase that worked, not a failure to explain.
+    const lost = await statusAfterLostAnswer({ ...input, fetchImpl });
+    if (lost.order) return { outcome: "created", httpStatus: 200, order: lost.status, recoveredFrom: "connection_lost", meaning: "La conexión con Setareh se cortó antes de recibir la respuesta del pago, pero el agente consultó el estado del quote y la orden está creada. Se cobró una sola vez; no hay que pagar de nuevo." };
+    const message = `${describeFetchError(error)}${lost.lastStatus ? `; último estado del quote: ${lost.lastStatus}` : "; no se pudo consultar el estado del quote"}`;
+    return { outcome: "failed_after_payment_attempt", httpStatus: 0, message, meaning: describePayOutcome("failed_after_payment_attempt", 0) };
   }
   if (!response.ok) return { outcome: "failed_after_payment_attempt", httpStatus: response.status, message: await response.text(), meaning: describePayOutcome("failed_after_payment_attempt", response.status) };
   if (response.status === 202) return { outcome: "pending_verification", httpStatus: response.status, order: await response.json(), meaning: describePayOutcome("pending_verification", response.status) };
   return { outcome: "created", httpStatus: response.status, order: await response.json() };
+}
+
+const PAID_REQUEST_TIMEOUT_MS = 45_000;
+const LOST_ANSWER_CHECKS = 8;
+const LOST_ANSWER_WAIT_MS = 4_000;
+
+/** `fetch failed` hides why: the cause (ECONNRESET, UND_ERR_SOCKET, a timeout) is what tells a dropped connection from an unreachable host. */
+export function describeFetchError(error: unknown) {
+  if (!(error instanceof Error)) return String(error);
+  const cause = (error as { cause?: { code?: unknown; message?: unknown } }).cause;
+  const detail = typeof cause?.code === "string" ? cause.code : typeof cause?.message === "string" ? cause.message : error.name !== "Error" && error.name !== "TypeError" ? error.name : "";
+  return detail ? `${error.message} (${detail})` : error.message;
+}
+
+/**
+ * After a signed request that got no answer, reads the quote's status for about half a minute. Reading
+ * never charges: it is the same lookup as get_order_status. Returns the status once it carries an order.
+ */
+async function statusAfterLostAnswer(input: { apiUrl: string; quoteId: string; agentKey?: string; fetchImpl: typeof fetch; sleep?: (ms: number) => Promise<void> }) {
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let lastStatus: string | undefined;
+  for (let attempt = 0; attempt < LOST_ANSWER_CHECKS; attempt += 1) {
+    await sleep(attempt === 0 ? 1_000 : LOST_ANSWER_WAIT_MS);
+    try {
+      const response = await input.fetchImpl(new URL(`/v1/orders/${input.quoteId}`, input.apiUrl), { headers: agentAuthorization(input), signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) continue;
+      const status = (await response.json()) as { status?: string; order?: unknown };
+      lastStatus = status.status ?? lastStatus;
+      if (status.order) return { order: true as const, status, lastStatus };
+    } catch { /* the connection may still be down; the next check tries again */ }
+  }
+  return { order: false as const, lastStatus };
 }
 
 /** Public Horizon lookup of a settled transaction; anyone can repeat it without credentials. */

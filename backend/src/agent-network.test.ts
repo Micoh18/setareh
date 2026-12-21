@@ -43,9 +43,52 @@ test("agent: a dropped connection during payment returns failed_after_payment_at
     const required = { x402Version: 2, resource: { url: "https://api.example.test/v1/quotes/q/pay-and-place" }, accepts: [{ scheme: "exact", network: TESTNET, asset: USDC_TESTNET_ADDRESS, amount: "100000000", payTo: Keypair.random().publicKey(), maxTimeoutSeconds: 60, extra: {} }] };
     return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64url") } });
   }) as typeof fetch;
-  const outcome = await payQuote({ apiUrl: "https://api.example.test", quoteId: "11111111-1111-4111-8111-111111111111", secret, maxUsdc: 20, fetchImpl });
+  const waits: number[] = [];
+  const outcome = await payQuote({ apiUrl: "https://api.example.test", quoteId: "11111111-1111-4111-8111-111111111111", secret, maxUsdc: 20, fetchImpl, sleep: async (ms) => { waits.push(ms); } });
   assert.equal(outcome.outcome, "failed_after_payment_attempt");
+  assert.equal(waits.length, 8, "it asked for the quote's status eight times before giving up");
+  assert.match("message" in outcome ? outcome.message : "", /no se pudo consultar el estado/);
   assert.equal("httpStatus" in outcome && outcome.httpStatus, 0);
   assert.match("meaning" in outcome ? outcome.meaning : "", /No pagues de nuevo ni pidas otro quote/);
   assert.equal(JSON.stringify(outcome).includes(secret), false);
+});
+
+const challengeThenDrop = (statusOf: (check: number) => unknown, cause?: { code: string }) => {
+  let posts = 0, checks = 0;
+  const seen: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const method = input instanceof Request ? input.method : init?.method ?? "GET";
+    seen.push(`${method} ${new URL(url).pathname}`);
+    if (method === "GET") { checks += 1; return Response.json(statusOf(checks)); }
+    posts += 1;
+    if (posts > 1) throw Object.assign(new TypeError("fetch failed"), cause ? { cause } : {});
+    const required = { x402Version: 2, resource: { url: "https://api.example.test/v1/quotes/q/pay-and-place" }, accepts: [{ scheme: "exact", network: TESTNET, asset: USDC_TESTNET_ADDRESS, amount: "100000000", payTo: Keypair.random().publicKey(), maxTimeoutSeconds: 60, extra: {} }] };
+    return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64url") } });
+  }) as typeof fetch;
+  return { fetchImpl, seen };
+};
+
+test("agent: when the answer to a paid request is lost, it reads the quote's status and reports the order that exists", async () => {
+  const secret = Keypair.random().secret();
+  const quoteId = "11111111-1111-4111-8111-111111111111";
+  // The order appears on the third look, as it does while Setareh is still creating it in Shopify.
+  const { fetchImpl, seen } = challengeThenDrop((check) => check < 3 ? { status: "creating_shopify_order", order: null } : { status: "created", order: { name: "#1018" } });
+  const outcome = await payQuote({ apiUrl: "https://api.example.test", quoteId, secret, maxUsdc: 20, agentKey: "sak_test", fetchImpl, sleep: async () => {} });
+  assert.equal(outcome.outcome, "created");
+  assert.equal("recoveredFrom" in outcome && outcome.recoveredFrom, "connection_lost");
+  assert.match("meaning" in outcome ? outcome.meaning ?? "" : "", /Se cobró una sola vez/);
+  assert.deepEqual((outcome as { order: unknown }).order, { status: "created", order: { name: "#1018" } });
+  assert.equal(seen.filter((line) => line === `GET /v1/orders/${quoteId}`).length, 3);
+  assert.equal(seen.filter((line) => line.startsWith("POST")).length, 2, "it never sent a second signed request");
+  assert.equal(JSON.stringify(outcome).includes(secret), false);
+});
+
+test("agent: when no order shows up after a lost answer, it says so with the cause and the last status it read", async () => {
+  const secret = Keypair.random().secret();
+  const { fetchImpl } = challengeThenDrop(() => ({ status: "payment_submitted", order: null }), { code: "ECONNRESET" });
+  const outcome = await payQuote({ apiUrl: "https://api.example.test", quoteId: "11111111-1111-4111-8111-111111111111", secret, maxUsdc: 20, fetchImpl, sleep: async () => {} });
+  assert.equal(outcome.outcome, "failed_after_payment_attempt");
+  assert.match("message" in outcome ? outcome.message : "", /fetch failed \(ECONNRESET\); último estado del quote: payment_submitted/);
+  assert.match("meaning" in outcome ? outcome.meaning ?? "" : "", /No pagues de nuevo ni pidas otro quote/);
 });
