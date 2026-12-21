@@ -4,9 +4,9 @@ import { dirname, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { log } from "./log.js";
 import { SetarehDatabase } from "./db.js";
-import { switchMerchantNetwork } from "./merchant-network.js";
+import { operatorName, switchMerchantNetwork } from "./merchant-network.js";
 import { effectiveCaps, networkOpen } from "./networks.js";
-import { validateStoreName } from "./merchant-setup.js";
+import { SETUP_PATH, SETUP_TOKEN_TTL_MS, createSetupLink, validateStoreName } from "./merchant-setup.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
 
@@ -22,14 +22,19 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  *                                                the name agents see; same rules as the setup page's name field
  *   npm run merchant -- create-native <id> --name "<name>"
  *                                                a store with no outside platform; its catalog comes from `npm run catalog`
+ *   npm run merchant -- setup-link <merchantId>
+ *                                                native stores only: prints the single-use link to the store's setup page
  * The payout address is deliberately not settable here: it is the store's own, entered on its setup page.
- * That holds for a native store too: `create-native` leaves it pending_setup, with no address and no caps.
+ * That holds for a native store too: `create-native` leaves it pending_setup, with no address and no caps,
+ * and `setup-link` only prints the link to the page where its owner types them. The operator sends that link
+ * to the owner and to nobody else: holding it is what proves ownership of a native store (a Shopify store
+ * proves it by approving the app, and gets its link from that). The link is shown once, here, and never logged.
  *
  * A renamed store keeps its new name: for the store defined by the environment, SETAREH_MERCHANT_NAME
  * stops applying to it (the start log warns when the two differ). A store owner who goes through the
  * setup page again can still change it, since the form starts from the current name.
  */
-const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
+const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
 
 const [command, ...rest] = process.argv.slice(2);
 const positional = rest.filter((value, index) => !value.startsWith("--") && !rest[index - 1]?.startsWith("--"));
@@ -96,6 +101,23 @@ try {
     if (!checked.ok) throw new Error(`Invalid name: 2 to 80 characters; letters, digits, spaces and simple punctuation (. , ' & - ( ) ! ?).`);
     const created = database.createNativeMerchant({ id: target, name: checked.name });
     process.stdout.write(`${JSON.stringify({ created: true, platform: created.platform, ...describe(created.id), note: "The store cannot sell yet: it has no payout address and no caps, and those are entered by the store, not by this command. Its catalog is loaded with: npm run catalog -- import <id> --file <path.csv>" }, null, 2)}\n`);
+  } else if (command === "setup-link") {
+    if (!target) throw new Error(USAGE);
+    const merchant = database.getMerchant(target);
+    if (!merchant) throw new Error(`Merchant ${target} is not registered. Run: npm run merchant -- list`);
+    // A Shopify store's link comes from its owner's consent in Shopify; one issued here would skip that proof.
+    if (merchant.platform !== "native") throw new Error(`Store ${merchant.id} is on Shopify: its setup link is issued when its owner approves the app there (/shopify/install?shop=${merchant.shopDomain}), never by this command.`);
+    const issuedAt = Date.now();
+    const path = createSetupLink(database, merchant.shopDomain, issuedAt, SETUP_PATH);
+    log("warn", "merchant.setup_link_issued", { merchantId: merchant.id, status: merchant.status, operator: operatorName() });
+    const origin = config.baseUrl?.replace(/\/+$/, "");
+    const notes = [
+      "Send this link to the store's owner and to nobody else: whoever opens it sets where the store's money goes. It works once, and a new link cancels this one.",
+      ...(origin ? [] : ["SETAREH_BASE_URL is not set, so this is only the path: put the service's public address in front of it."]),
+      ...(merchant.stellarRecipient ? ["This store already has a payout address: saving the page replaces it and the caps."] : []),
+      ...(merchant.status === "disabled" ? ["This store is disabled: saving the page activates it again."] : []),
+    ];
+    process.stdout.write(`${JSON.stringify({ issued: true, merchant: merchant.id, name: merchant.name, status: merchant.status, link: `${origin ?? ""}${path}`, expiresAt: new Date(issuedAt + SETUP_TOKEN_TTL_MS).toISOString(), singleUse: true, notes }, null, 2)}\n`);
   } else {
     throw new Error(USAGE);
   }

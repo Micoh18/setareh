@@ -41,6 +41,7 @@ export type SetarehConfig = {
    */
   stellarNetwork: "stellar:testnet";
   stellarAsset: string;
+  /** Payout address of the environment store; empty in an instance that defines none (no SHOPIFY_STORE_DOMAIN). */
   stellarMerchantAddress: string;
   facilitatorUrl: string;
   baseUrl?: string;
@@ -127,8 +128,10 @@ export function loadConfig(): SetarehConfig {
 
   const stellarAsset = process.env.STELLAR_PAYMENT_ASSET ?? "USDC";
   if (stellarAsset !== "USDC") throw new Error("Only USDC is supported by the hackathon payment flow.");
-  const stellarMerchantAddress = required("STELLAR_MERCHANT_ADDRESS");
-  if (!StrKey.isValidEd25519PublicKey(stellarMerchantAddress)) {
+  // The address belongs to the store this instance defines from its environment. An instance with no such
+  // store (native stores only: each brings its own address from its setup page) does not need one.
+  const stellarMerchantAddress = process.env.SHOPIFY_STORE_DOMAIN?.trim() ? required("STELLAR_MERCHANT_ADDRESS") : process.env.STELLAR_MERCHANT_ADDRESS?.trim() ?? "";
+  if (stellarMerchantAddress && !StrKey.isValidEd25519PublicKey(stellarMerchantAddress)) {
     throw new Error("STELLAR_MERCHANT_ADDRESS must be a valid Stellar public account address.");
   }
   const baseUrl = process.env.SETAREH_BASE_URL?.trim();

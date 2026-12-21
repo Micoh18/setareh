@@ -6,9 +6,9 @@ import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import * as z from "zod/v4";
 import { authenticateAgentKey } from "./agent-keys.js";
 import { CommerceError, CommerceService, asNetwork } from "./commerce.js";
-import type { AgentKeyRecord } from "./db.js";
+import { MerchantIdTakenError, type AgentKeyRecord } from "./db.js";
 import { correlationIdFrom, errorMessage, log, withCorrelation } from "./log.js";
-import { SHOPIFY_SETUP_PATH, consumeSetupToken, createNetworkRecipientChecker, createSetupLink, echoableRecipient, findSetupToken, setupFormPage, setupLinkGonePage, setupMessagePage, validateSetupForm, type RecipientChecker } from "./merchant-setup.js";
+import { SETUP_PATH, SHOPIFY_SETUP_PATH, consumeSetupToken, createNetworkRecipientChecker, createSetupLink, echoableRecipient, findSetupToken, setupFormPage, setupLinkGonePage, setupMessagePage, validateSetupForm, type RecipientChecker, type SetupPath } from "./merchant-setup.js";
 import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missingPubnetSettings, networkOpen, valueNotice, type NetworkEndpoints, type StellarNetwork } from "./networks.js";
 import { DEFAULT_QUOTE_RATE_LIMITS, SlidingWindowLimiter, clientKey, type QuoteRateLimits } from "./rate-limit.js";
 import { SHOPIFY_CALLBACK_PATH, SHOPIFY_INSTALL_PATH, SHOPIFY_UNINSTALLED_WEBHOOK_PATH, ShopifyOAuth, ShopifyOAuthError, isValidShopDomain, verifyQueryHmac, verifyWebhookHmac } from "./shopify-oauth.js";
@@ -105,7 +105,7 @@ function setupHeaders(response: any) {
   return response.type("html");
 }
 
-function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: ShopifyOAuth, service: CommerceService, checkRecipient: RecipientChecker) {
+function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: ShopifyOAuth, service: CommerceService) {
   // Shopify signs the raw webhook body, so this route must read it before express.json() parses it.
   app.post(SHOPIFY_UNINSTALLED_WEBHOOK_PATH, express.raw({ type: "*/*", limit: "64kb" }), (request: any, response: any) => {
     const body = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
@@ -132,8 +132,17 @@ function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: Shop
   app.get(SHOPIFY_CALLBACK_PATH, async (request: any, response: any) => {
     try {
       const result = await oauth.completeInstall(queryParams(request));
-      // The consent just given in Shopify is what authorizes this person to set where the store's money goes.
-      service.db.registerInstalledMerchant(result.shop);
+      try {
+        // The consent just given in Shopify is what authorizes this person to set where the store's money goes.
+        service.db.registerInstalledMerchant(result.shop);
+      } catch (error) {
+        if (!(error instanceof MerchantIdTakenError)) throw error;
+        // Another store (a native one) already answers to this handle. The install is refused whole: the tokens
+        // Shopify just issued are dropped, and nobody gets a setup link for a store that is not theirs.
+        oauth.revoke(result.shop);
+        log("warn", "shopify.oauth.callback_rejected", { errorCode: "merchant_id_taken", merchantId: error.merchantId });
+        return response.status(409).type("html").send(installPage("No se pudo completar la instalación", "El identificador de esta tienda ya está en uso por otra tienda registrada en Setareh (merchant_id_taken). No se guardó nada. Escribe a Setareh para resolverlo antes de volver a instalar."));
+      }
       response.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
       return response.redirect(303, createSetupLink(service.db, result.shop));
     } catch (error) {
@@ -143,37 +152,52 @@ function registerShopifyOAuthRoutes(app: ReturnType<typeof express>, oauth: Shop
       return response.status(status).type("html").send(installPage("No se pudo completar la instalación", `Shopify no confirmó la autorización (${code}). Vuelve a abrir el enlace de instalación.`));
     }
   });
+}
 
+/**
+ * The page where a store sets its payout address and caps, at one path. The token alone decides the store;
+ * the path only decides what an unknown link is told (a known one is answered in its store's own words).
+ * `/shopify/setup` is where Shopify's OAuth callback sends an owner; `/setup` is where an operator's link
+ * for a native store points, and it is served whether or not this instance has Shopify configured.
+ */
+function registerSetupRoutes(app: ReturnType<typeof express>, path: SetupPath, service: CommerceService, checkRecipient: RecipientChecker) {
+  const platformOf = (lookup: ReturnType<typeof findSetupToken>) => {
+    if (!lookup) return path === SETUP_PATH ? "native" as const : "shopify" as const;
+    return service.db.getMerchantByShop(lookup.shop)?.platform ?? (isValidShopDomain(lookup.shop) ? "shopify" : "native");
+  };
   // 410 for every link that cannot be used, known or not; only the body of a known one names its store.
-  const gone = (response: any, lookup?: ReturnType<typeof findSetupToken>) => setupHeaders(response).status(410).send(setupLinkGonePage(lookup, isValidShopDomain));
+  const gone = (response: any, lookup?: ReturnType<typeof findSetupToken>) => setupHeaders(response).status(410).send(setupLinkGonePage(lookup, isValidShopDomain, platformOf(lookup)));
 
-  app.get(SHOPIFY_SETUP_PATH, (request: any, response: any) => {
+  app.get(path, (request: any, response: any) => {
     const token = queryParams(request).get("token");
     const lookup = findSetupToken(service.db, token);
     const merchant = lookup?.state === "live" ? service.db.getMerchantByShop(lookup.shop) : undefined;
     if (!lookup || lookup.state !== "live" || !merchant) return gone(response, lookup);
-    return setupHeaders(response).status(200).send(setupFormPage({ token: token!, merchant, expiresAt: lookup.expiresAt }));
+    return setupHeaders(response).status(200).send(setupFormPage({ token: token!, merchant, expiresAt: lookup.expiresAt, path }));
   });
 
-  app.post(SHOPIFY_SETUP_PATH, express.urlencoded({ extended: false, limit: "8kb" }), async (request: any, response: any) => {
+  app.post(path, express.urlencoded({ extended: false, limit: "8kb" }), async (request: any, response: any) => {
+    let native = path === SETUP_PATH;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
       const pending = findSetupToken(service.db, body.token);
       const merchant = pending?.state === "live" ? service.db.getMerchantByShop(pending.shop) : undefined;
       if (!pending || pending.state !== "live" || !merchant) return gone(response, pending);
+      native = merchant.platform === "native";
       // Checked on the store's current network; the page itself cannot change that network.
       const { form, errors } = await validateSetupForm(body, checkRecipient, asNetwork(merchant.network));
       if (Object.keys(errors).length > 0) {
         const typed = (name: string) => (typeof body[name] === "string" ? String(body[name]).slice(0, 120) : "");
-        return setupHeaders(response).status(422).send(setupFormPage({ token: String(body.token), merchant, expiresAt: pending.expiresAt, errors, values: { name: typed("name"), stellarRecipient: echoableRecipient(body.stellarRecipient), maxOrderUsdc: typed("maxOrderUsdc"), maxDayUsdc: typed("maxDayUsdc") } }));
+        return setupHeaders(response).status(422).send(setupFormPage({ token: String(body.token), merchant, expiresAt: pending.expiresAt, path, errors, values: { name: typed("name"), stellarRecipient: echoableRecipient(body.stellarRecipient), maxOrderUsdc: typed("maxOrderUsdc"), maxDayUsdc: typed("maxDayUsdc") } }));
       }
-      // Spent only now, on a valid save: a typo does not cost the owner a new trip through Shopify.
+      // Spent only now, on a valid save: a typo does not cost the owner a new link (a trip through Shopify, or a request to the operator).
       if (!consumeSetupToken(service.db, body.token)) return gone(response, findSetupToken(service.db, body.token));
       const saved = service.db.completeMerchantSetup({ shopDomain: pending.shop, ...form });
       return setupHeaders(response).status(200).send(setupMessagePage("Tu tienda quedó activa", `${saved.name} ya puede recibir compras de agentes: hasta ${saved.maxOrderUsdc} USDC por orden y ${saved.maxDayUsdc} USDC por día. Puedes cerrar esta ventana.`));
     } catch (error) {
       log("error", "merchant.setup_failed", { message: errorMessage(error) });
-      return setupHeaders(response).status(500).send(setupMessagePage("No se pudo guardar", "Ocurrió un error al guardar la configuración. Vuelve a abrir la app desde el administrador de Shopify e inténtalo de nuevo."));
+      const retry = native ? "Vuelve a abrir el enlace e inténtalo de nuevo; si el problema sigue, pide un enlace nuevo a Setareh." : "Vuelve a abrir la app desde el administrador de Shopify e inténtalo de nuevo.";
+      return setupHeaders(response).status(500).send(setupMessagePage("No se pudo guardar", `Ocurrió un error al guardar la configuración. ${retry}`));
     }
   });
 }
@@ -210,7 +234,13 @@ export function createHttpApp(service: CommerceService, options: HttpAppOptions 
   const perStore = new SlidingWindowLimiter(limits.globalPerHour, 3_600_000, service.db, "quotes:store");
   const authFailures = new SlidingWindowLimiter(service.config.authFailuresPerHour ?? 30, 3_600_000, service.db, "auth:failed");
 
-  if (options.shopifyOAuth) registerShopifyOAuthRoutes(app, options.shopifyOAuth, service, options.checkRecipient ?? createNetworkRecipientChecker(service.config));
+  const checkRecipient = options.checkRecipient ?? createNetworkRecipientChecker(service.config);
+  if (options.shopifyOAuth) {
+    registerShopifyOAuthRoutes(app, options.shopifyOAuth, service);
+    registerSetupRoutes(app, SHOPIFY_SETUP_PATH, service, checkRecipient);
+  }
+  // A native store's owner reaches the same page with no Shopify anywhere in this instance.
+  registerSetupRoutes(app, SETUP_PATH, service, checkRecipient);
   app.use(express.json({ limit: "64kb" }));
 
   app.get("/health", (_request: any, response: any) => {

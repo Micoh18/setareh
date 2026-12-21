@@ -24,6 +24,12 @@ export const DEFAULT_VARIANT_TITLE = "Default Title";
 const draftName = (number: number) => `#B${number}`;
 const orderName = (number: number) => `#S${number}`;
 
+/** The number in an order name as a person types it: "#S1001", "S1001" or "s1001". */
+export function nativeOrderNumber(name: string): number | undefined {
+  const match = /^#?S(\d{1,15})$/i.exec(name.trim());
+  return match ? Number(match[1]) : undefined;
+}
+
 /** A paid order could not be completed because a variant that refuses overselling ran out. Nothing was changed. */
 export class NativeStockError extends Error {
   constructor(readonly sku: string, readonly requested: number, readonly available: number) {
@@ -38,7 +44,9 @@ export type NativeOrder = {
   /** Paid with testnet USDC, which has no value: it must not be shipped. `note` and `tags` say the same in words. */
   test: boolean;
   note: string; tags: string[]; items: NativeDraftItem[]; shippingLine: { title: string; price: number } | null; totalPrice: string; currencyCode: string;
-  email: string; shippingAddress: StoreAddress; paymentEvidence: PaymentEvidence | null; completedAt: string;
+  /** Empty, and the address null, once the retention policy purged them (`personalDataPurgedAt` says when). */
+  email: string; shippingAddress: StoreAddress | null; personalDataPurgedAt: string | null;
+  paymentEvidence: PaymentEvidence | null; completedAt: string;
 };
 
 function toStoreVariant(variant: NativeVariantRecord): StoreVariant {
@@ -49,6 +57,18 @@ function toStoreVariant(variant: NativeVariantRecord): StoreVariant {
     product: { id: variant.productId, title: variant.productTitle, handle: variant.productHandle, status: variant.status.toUpperCase(), featuredMedia: variant.imageUrl ? { preview: { image: { url: variant.imageUrl } } } : null },
   };
 }
+
+function toOrder(draft: NativeDraftRecord & { order: NonNullable<NativeDraftRecord["order"]> }): NativeOrder {
+  const purgedAt = draft.personalDataPurgedAt ?? null;
+  return {
+    id: draft.order.id, name: orderName(draft.order.number), quoteId: draft.quoteId, test: draft.test, note: draft.note, tags: quoteTags(draft.quoteId, draft.test), items: draft.items,
+    shippingLine: draft.shippingTitle === null ? null : { title: draft.shippingTitle, price: draft.shippingClp }, totalPrice: String(draft.totalClp), currencyCode: NATIVE_CURRENCY,
+    email: draft.email, shippingAddress: purgedAt ? null : JSON.parse(draft.shippingAddressJson) as StoreAddress, personalDataPurgedAt: purgedAt,
+    paymentEvidence: draft.order.paymentEvidenceJson ? JSON.parse(draft.order.paymentEvidenceJson) as PaymentEvidence : null, completedAt: draft.order.completedAt,
+  };
+}
+
+const isOrder = (draft: NativeDraftRecord | undefined): draft is NativeDraftRecord & { order: NonNullable<NativeDraftRecord["order"]> } => Boolean(draft?.order);
 
 function toStoreDraft(draft: NativeDraftRecord): StoreDraft {
   return { id: draft.id, name: draftName(draft.number), invoiceUrl: null, status: draft.status === "completed" ? "COMPLETED" : "OPEN", totalPrice: String(draft.totalClp), currencyCode: NATIVE_CURRENCY };
@@ -152,14 +172,33 @@ export class NativeStore implements StorePlatform {
   /** The order as the store must read it to prepare it. Not part of StorePlatform: on Shopify the store reads its own admin. */
   getOrder(orderId: string): NativeOrder | null {
     const draft = this.db.getNativeDraftByOrder(this.merchantId, orderId);
-    if (!draft?.order) return null;
-    return {
-      id: draft.order.id, name: orderName(draft.order.number), quoteId: draft.quoteId, test: draft.test, note: draft.note, tags: quoteTags(draft.quoteId, draft.test), items: draft.items,
-      shippingLine: draft.shippingTitle === null ? null : { title: draft.shippingTitle, price: draft.shippingClp }, totalPrice: String(draft.totalClp), currencyCode: NATIVE_CURRENCY,
-      email: draft.email, shippingAddress: JSON.parse(draft.shippingAddressJson) as StoreAddress,
-      paymentEvidence: draft.order.paymentEvidenceJson ? JSON.parse(draft.order.paymentEvidenceJson) as PaymentEvidence : null, completedAt: draft.order.completedAt,
-    };
+    return isOrder(draft) ? toOrder(draft) : null;
   }
+
+  /** The order with this name ("#S1001"), in this store only. */
+  getOrderByName(name: string): NativeOrder | null {
+    const number = nativeOrderNumber(name);
+    const draft = number === undefined ? undefined : this.db.getNativeDraftByOrderNumber(this.merchantId, number);
+    return isOrder(draft) ? toOrder(draft) : null;
+  }
+
+  /** This store's orders, oldest first; with `since`, the ones completed from that instant on. */
+  listOrders(since?: Date): NativeOrder[] {
+    return this.db.listNativeOrders(this.merchantId, since?.toISOString()).filter(isOrder).map(toOrder);
+  }
+}
+
+/**
+ * Removes, in every native store, the open drafts whose quote can no longer be paid (it expired unpaid or
+ * its payment was refused): they hold a buyer's email and address for an order that will never exist.
+ * Nothing expires a quote on a timer, so this is what notices; the settlement worker runs it on every tick
+ * and `npm run purge` on demand. Only counts are logged.
+ */
+export function sweepUnpayableDrafts(db: SetarehDatabase, options: { now?: Date; apply: boolean }) {
+  const drafts = db.removeUnpayableNativeDrafts(options);
+  const removed = drafts.filter((draft) => draft.removed).length;
+  if (removed > 0) log("info", "native.drafts_removed", { amount: removed, reason: "quote_can_no_longer_be_paid" });
+  return drafts;
 }
 
 /** The native stores of one database, as a StoreDirectory. A store on another platform is refused rather than served an empty catalog. */

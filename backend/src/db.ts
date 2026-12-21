@@ -121,6 +121,8 @@ export type NativeDraftRecord = {
   email: string; shippingAddressJson: string; shippingTitle: string | null; shippingClp: number; totalClp: number; createdAt: string;
   items: NativeDraftItem[];
   order: { id: string; number: number; completedAt: string; paymentEvidenceJson: string | null } | null;
+  /** Set once the retention policy blanked `email` and `shippingAddressJson` (purgePersonalData). */
+  personalDataPurgedAt?: string | null;
 };
 
 /**
@@ -138,6 +140,17 @@ export const LEGACY_AGENT_KEY_MIN_DAYS = 14;
 export class TransactionAlreadyRecordedError extends Error {
   constructor(readonly transactionHash: string) { super("Transaction already settles another quote."); this.name = "TransactionAlreadyRecordedError"; }
 }
+
+/**
+ * A Shopify store asked to register under an id another store already holds: a native store can be created
+ * with any id, including the handle of a Shopify domain that installs later. Nothing is written.
+ */
+export class MerchantIdTakenError extends Error {
+  constructor(readonly merchantId: string) { super(`The id ${merchantId} already belongs to another store.`); this.name = "MerchantIdTakenError"; }
+}
+
+/** How long a native draft with no quote at all is kept before it is removed (a quote is written right after its draft). */
+const ORPHAN_DRAFT_GRACE_MS = 24 * 60 * 60_000;
 
 /** Statuses in which a quote's amount counts against the store's daily cap: paid, in flight, or held for a person. */
 const DAILY_CAP_COMMITTED: QuoteStatus[] = ["payment_submitted", "payment_settled", "creating_shopify_order", "created", "payment_unknown", "manual_review", "out_of_stock", "shopify_failed"];
@@ -328,6 +341,11 @@ export class SetarehDatabase {
       // A quote keeps when its rate was observed at the source. Older quotes used a configured rate and have none.
       this.db.exec("ALTER TABLE quote ADD COLUMN fx_observed_at TEXT");
     }
+    const nativeDraftColumns = this.db.prepare("PRAGMA table_info(native_draft)").all() as Array<{ name: string }>;
+    if (!nativeDraftColumns.some((column) => column.name === "personal_data_purged_at")) {
+      // The retention policy reaches the buyer data a native store's order keeps, as it does a quote's.
+      this.db.exec("ALTER TABLE native_draft ADD COLUMN personal_data_purged_at TEXT");
+    }
     const agentKeyColumns = this.db.prepare("PRAGMA table_info(agent_key)").all() as Array<{ name: string }>;
     if (!agentKeyColumns.some((column) => column.name === "expires_at")) {
       // Keys issued before this column keep working without an expiry; new ones get one.
@@ -456,12 +474,15 @@ export class SetarehDatabase {
   /**
    * A store approved the app through OAuth. A new store starts in pending_setup with no payout address;
    * a store coming back after an uninstall is active again only if its setup was already complete.
+   * Throws MerchantIdTakenError when the handle of the domain is already the id of another store.
    */
   registerInstalledMerchant(shopDomain: string): MerchantRecord {
     const shop = shopDomain.toLowerCase();
     const existing = this.getMerchantByShop(shop);
     if (!existing) {
       const id = merchantIdFromShop(shop);
+      // The id is the primary key of every kind of store: refused by name here, not by the constraint.
+      if (this.getMerchant(id)) throw new MerchantIdTakenError(id);
       this.db.prepare("INSERT INTO merchant (id, name, shop_domain, stellar_recipient, status, configured_by) VALUES (?, ?, ?, '', 'pending_setup', 'owner')").run(id, id, shop);
       log("info", "merchant.registered", { merchantId: id, status: "pending_setup" });
     } else if (existing.status === "disabled") {
@@ -964,6 +985,51 @@ export class SetarehDatabase {
     return this.db.prepare("UPDATE native_draft SET payment_evidence_json = ? WHERE merchant_id = ? AND order_id = ?").run(evidenceJson, merchantId, orderId).changes === 1;
   }
 
+  /** How much catalog a store has, for the operator's checks: every variant, and the ones an agent can see. */
+  countNativeVariants(merchantId: string): { variants: number; active: number } {
+    const row = this.db.prepare("SELECT COUNT(*) AS variants, COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active FROM native_variant WHERE merchant_id = ?").get(merchantId) as { variants: number; active: number };
+    return { variants: Number(row.variants), active: Number(row.active) };
+  }
+
+  /** Drafts still unpaid and drafts that became orders, of one store. */
+  countNativeDrafts(merchantId: string): { open: number; orders: number } {
+    const row = this.db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open, COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS orders FROM native_draft WHERE merchant_id = ?").get(merchantId) as { open: number; orders: number };
+    return { open: Number(row.open), orders: Number(row.orders) };
+  }
+
+  /** The orders of one store, oldest first; `since` keeps the ones completed at or after that instant. */
+  listNativeOrders(merchantId: string, since?: string): NativeDraftRecord[] {
+    const rows = this.db.prepare("SELECT * FROM native_draft WHERE merchant_id = ? AND status = 'completed' AND completed_at >= ? ORDER BY order_number").all(merchantId, since ?? "") as Array<Record<string, unknown>>;
+    return rows.map((row) => this.nativeDraftFromRow(row));
+  }
+
+  /** The draft that became the order with this number, in this store only. */
+  getNativeDraftByOrderNumber(merchantId: string, orderNumber: number): NativeDraftRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM native_draft WHERE merchant_id = ? AND order_number = ?").get(merchantId, orderNumber) as Record<string, unknown> | undefined;
+    return row ? this.nativeDraftFromRow(row) : undefined;
+  }
+
+  /**
+   * Open drafts that can never become an order: their quote expired unpaid or its payment was definitely
+   * refused. A draft carries the buyer's email and address, so it goes as soon as it is useless, not when the
+   * retention window of its quote closes. `expires_at <= at` is the exact complement of the condition a
+   * settlement must meet to start (claimPaymentSubmission), so a draft with a payment in flight is never
+   * matched; quotes that need a person (payment_unknown, manual_review, out_of_stock) keep theirs. A draft
+   * whose quote was never written (the process died in between) goes after a day. Dry run unless `apply`.
+   */
+  removeUnpayableNativeDrafts(input: { now?: Date; apply: boolean }): Array<{ merchantId: string; quoteId: string; reason: "quote_expired" | "no_quote"; removed: boolean }> {
+    const at = input.now ?? new Date();
+    const rows = this.db.prepare(`
+      SELECT d.id, d.merchant_id, d.quote_id, CASE WHEN q.id IS NULL THEN 'no_quote' ELSE 'quote_expired' END AS reason
+      FROM native_draft d LEFT JOIN quote q ON q.id = d.quote_id
+      WHERE d.status = 'open'
+        AND ((q.id IS NULL AND d.created_at <= ?)
+          OR (q.status IN ('quoted', 'payment_required', 'expired', 'payment_failed') AND q.expires_at <= ?))
+      ORDER BY d.created_at`).all(new Date(at.getTime() - ORPHAN_DRAFT_GRACE_MS).toISOString(), at.toISOString()) as Array<{ id: string; merchant_id: string; quote_id: string; reason: "quote_expired" | "no_quote" }>;
+    const remove = this.db.prepare("DELETE FROM native_draft WHERE id = ? AND status = 'open'");
+    return rows.map((row) => ({ merchantId: String(row.merchant_id), quoteId: String(row.quote_id), reason: row.reason, removed: input.apply && remove.run(row.id).changes === 1 }));
+  }
+
   private nativeDraftFromRow(row: Record<string, unknown>): NativeDraftRecord {
     const items = this.db.prepare("SELECT variant_id, sku, title, quantity, unit_price_clp FROM native_draft_item WHERE draft_id = ? ORDER BY position").all(String(row.id)) as Array<Record<string, unknown>>;
     return {
@@ -971,6 +1037,7 @@ export class SetarehDatabase {
       email: String(row.email), shippingAddressJson: String(row.shipping_address_json), shippingTitle: row.shipping_title === null ? null : String(row.shipping_title), shippingClp: Number(row.shipping_clp), totalClp: Number(row.total_clp), createdAt: String(row.created_at),
       items: items.map((item) => ({ variantId: String(item.variant_id), sku: String(item.sku), title: String(item.title), quantity: Number(item.quantity), unitPriceClp: Number(item.unit_price_clp) })),
       order: row.order_id === null || row.order_id === undefined ? null : { id: String(row.order_id), number: Number(row.order_number), completedAt: String(row.completed_at), paymentEvidenceJson: row.payment_evidence_json === null || row.payment_evidence_json === undefined ? null : String(row.payment_evidence_json) },
+      personalDataPurgedAt: row.personal_data_purged_at === null || row.personal_data_purged_at === undefined ? null : String(row.personal_data_purged_at),
     };
   }
 
@@ -982,8 +1049,14 @@ export class SetarehDatabase {
    * blanked after a grace period; the raw facilitator receipt goes with them once the order is old enough.
    * Quotes that still need an operator (payment_unknown, manual_review, shopify_failed, in-flight states)
    * are never touched. Amounts, statuses, hashes and the audit trail stay. Dry run unless `apply` is true.
+   *
+   * A native store's order keeps its own copy of the email and the address (it is what the store ships
+   * from), and the same rule reaches it: blanked once the order is `orderedAfterDays` old, the window in
+   * which the store prepares and ships it, and only when its quote is `created`. An open native draft that
+   * outlived its quote (stock lost after payment) follows the unpaid rule. Those rows are reported with
+   * `record: "native_draft"`; the items, the total and the payment evidence of the order stay.
    */
-  purgePersonalData(input: { expiredAfterDays: number; orderedAfterDays: number; now?: Date; apply: boolean }): Array<{ quoteId: string; status: QuoteStatus; reason: "unpaid" | "ordered"; purged: boolean }> {
+  purgePersonalData(input: { expiredAfterDays: number; orderedAfterDays: number; now?: Date; apply: boolean }): Array<{ quoteId: string; status: QuoteStatus; reason: "unpaid" | "ordered"; purged: boolean; record: "quote" | "native_draft" }> {
     const at = input.now ?? new Date();
     const day = 24 * 60 * 60 * 1000;
     const expiredCutoff = new Date(at.getTime() - input.expiredAfterDays * day).toISOString();
@@ -995,7 +1068,19 @@ export class SetarehDatabase {
         AND ((o.id IS NULL AND q.status IN ('quoted', 'payment_required', 'expired', 'out_of_stock', 'payment_failed') AND q.expires_at <= ?)
           OR (o.id IS NOT NULL AND q.status = 'created' AND o.created_at <= ?))
       ORDER BY q.created_at`).all(expiredCutoff, orderedCutoff) as Array<{ id: string; status: QuoteStatus; reason: "unpaid" | "ordered" }>;
-    if (!input.apply) return candidates.map((row) => ({ quoteId: row.id, status: row.status, reason: row.reason, purged: false }));
+    const nativeDrafts = this.db.prepare(`
+      SELECT d.id AS draft_id, d.quote_id, q.status, CASE WHEN d.status = 'completed' THEN 'ordered' ELSE 'unpaid' END AS reason
+      FROM native_draft d JOIN quote q ON q.id = d.quote_id
+      WHERE d.personal_data_purged_at IS NULL
+        AND ((d.status = 'completed' AND q.status = 'created' AND d.completed_at <= ?)
+          OR (d.status = 'open' AND q.status IN ('quoted', 'payment_required', 'expired', 'out_of_stock', 'payment_failed') AND q.expires_at <= ?))
+      ORDER BY d.created_at`).all(orderedCutoff, expiredCutoff) as Array<{ draft_id: string; quote_id: string; status: QuoteStatus; reason: "unpaid" | "ordered" }>;
+    const report = (purged: boolean) => [
+      ...candidates.map((row) => ({ quoteId: row.id, status: row.status, reason: row.reason, purged, record: "quote" as const })),
+      ...nativeDrafts.map((row) => ({ quoteId: String(row.quote_id), status: row.status, reason: row.reason, purged, record: "native_draft" as const })),
+    ];
+    if (!input.apply) return report(false);
+    const purgeNativeDraft = this.db.prepare("UPDATE native_draft SET email = '', shipping_address_json = '{}', personal_data_purged_at = ? WHERE id = ? AND personal_data_purged_at IS NULL");
     const purgeQuote = this.db.prepare("UPDATE quote SET email = '', shipping_address_json = '{}', personal_data_purged_at = ? WHERE id = ? AND personal_data_purged_at IS NULL");
     const purgeReceipt = this.db.prepare("UPDATE payment SET facilitator_receipt_json = NULL WHERE quote_id = ?");
     const purgedAt = at.toISOString();
@@ -1005,12 +1090,13 @@ export class SetarehDatabase {
         purgeQuote.run(purgedAt, row.id);
         if (row.reason === "ordered") purgeReceipt.run(row.id);
       }
+      for (const row of nativeDrafts) purgeNativeDraft.run(purgedAt, row.draft_id);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    return candidates.map((row) => ({ quoteId: row.id, status: row.status, reason: row.reason, purged: true }));
+    return report(true);
   }
 
   personalDataPurgedAt(quoteId: string): string | null {
