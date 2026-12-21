@@ -75,6 +75,9 @@ export type MerchantStatus = "pending_setup" | "active" | "disabled";
 export type MerchantRecord = {
   id: string;
   name: string;
+  /** Where the store keeps its catalog and orders: "shopify", or "native" when Setareh itself holds them. */
+  platform: "shopify" | "native";
+  /** The store's Shopify domain; for a native store, its own id (there is no outside domain). */
   shopDomain: string;
   shopifyCredentialsRef: string;
   /** Empty until the store finishes its setup page. */
@@ -211,6 +214,10 @@ export class SetarehDatabase {
     if (!merchantColumns.some((column) => column.name === "name_set_by_operator")) {
       // Set by `npm run merchant -- rename`; from then on the environment's SETAREH_MERCHANT_NAME no longer overwrites the name.
       this.db.exec("ALTER TABLE merchant ADD COLUMN name_set_by_operator INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!merchantColumns.some((column) => column.name === "platform")) {
+      // Every store before this column was a Shopify store.
+      this.db.exec("ALTER TABLE merchant ADD COLUMN platform TEXT NOT NULL DEFAULT 'shopify'");
     }
     const setupTokenColumns = this.db.prepare("PRAGMA table_info(merchant_setup_token)").all() as Array<{ name: string }>;
     if (!setupTokenColumns.some((column) => column.name === "used_at")) {
@@ -805,7 +812,7 @@ export class SetarehDatabase {
   private merchantFromRow(row: Record<string, unknown>): MerchantRecord {
     const amount = (value: unknown) => (value === null || value === undefined ? null : Number(value));
     return {
-      id: String(row.id), name: String(row.name), shopDomain: String(row.shop_domain), shopifyCredentialsRef: String(row.shopify_credentials_ref), stellarRecipient: String(row.stellar_recipient),
+      id: String(row.id), name: String(row.name), platform: row.platform === "native" ? "native" : "shopify", shopDomain: String(row.shop_domain), shopifyCredentialsRef: String(row.shopify_credentials_ref), stellarRecipient: String(row.stellar_recipient),
       network: String(row.network), maxOrderUsdc: amount(row.max_order_usdc), maxDayUsdc: amount(row.max_day_usdc), status: row.status as MerchantStatus,
       configuredBy: row.configured_by === "owner" ? "owner" : "env", nameSetByOperator: Number(row.name_set_by_operator ?? 0) === 1, activatedAt: row.activated_at === null || row.activated_at === undefined ? null : String(row.activated_at),
     };

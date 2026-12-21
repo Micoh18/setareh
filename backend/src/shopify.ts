@@ -1,10 +1,11 @@
 import { errorMessage, log } from "./log.js";
+import type { StoreAddress, StoreDraft, StoreLineItem, StorePlatform, StoreVariant } from "./store-platform.js";
 
 export type ShopifyUserError = { field?: string[]; message: string };
-export type ShopifyAddress = { address1: string; address2?: string; city: string; province?: string; country: string; zip: string; firstName: string; lastName: string; phone?: string };
-export type ShopifyLineItem = { variantId: string; quantity: number };
-export type ShopifyVariant = { id: string; title: string; sku: string | null; price: string; inventoryQuantity: number | null; inventoryPolicy: "CONTINUE" | "DENY"; availableForSale: boolean; product: { id: string; title: string; handle: string; status: string; featuredMedia?: { preview?: { image?: { url: string } } } | null } };
-export type ShopifyDraft = { id: string; name: string; invoiceUrl: string | null; status: string; totalPrice: string; currencyCode: string };
+export type ShopifyAddress = StoreAddress;
+export type ShopifyLineItem = StoreLineItem;
+export type ShopifyVariant = StoreVariant;
+export type ShopifyDraft = StoreDraft;
 
 /** Tag on every draft and order paid with testnet USDC, so the store can filter them out of real sales. */
 export const TEST_ORDER_TAG = "setareh-prueba";
@@ -74,7 +75,8 @@ export function shopifyEnvironment(): ShopifyEnvironment {
   return { storeDomain, clientId, clientSecret, apiVersion: process.env.SHOPIFY_API_VERSION ?? "2026-10" };
 }
 
-export class ShopifyClient {
+export class ShopifyClient implements StorePlatform {
+  readonly kind = "shopify" as const;
   private readonly endpoint: string;
   private readonly accessScopesEndpoint: string;
 

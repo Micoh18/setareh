@@ -8,12 +8,15 @@ import { PUBNET, TESTNET, effectiveCaps, endpointsFor, isStellarNetwork, network
 import { verificationEvidence, verifySettlement, type ChainReaders, type VerificationResult } from "./settlement-verification.js";
 import { createHorizonClient } from "./stellar-horizon.js";
 import { describeSignedTransfer, usdcUnits, type ExpectedSettlement } from "./stellar-settlement.js";
-import { availability, type ShopifyAddress, type ShopifyLineItem, ShopifyClient } from "./shopify.js";
+import { availability, ShopifyClient } from "./shopify.js";
+import type { StoreAddress, StoreDirectory, StoreLineItem, StorePlatform } from "./store-platform.js";
 
-export type QuoteInput = { merchantId: string; items: ShopifyLineItem[]; email: string; shippingAddress: ShopifyAddress; userConfirmed: true; agentKeyId?: string };
+export type QuoteInput = { merchantId: string; items: StoreLineItem[]; email: string; shippingAddress: StoreAddress; userConfirmed: true; agentKeyId?: string };
 
-/** How the service reaches each store's Shopify Admin API. A single client stands for the environment store. */
-export type ShopifyDirectory = { clientFor(merchant: MerchantRecord): ShopifyClient };
+/** Kept under its first name for the callers that predate other platforms; see store-platform.ts. */
+export type ShopifyDirectory = StoreDirectory;
+/** The store an instance defines from its environment; its id comes from its domain. */
+type EnvironmentStore = StorePlatform & { readonly domain: string };
 
 /** An error whose HTTP status and machine-readable code are part of the public contract. */
 export class CommerceError extends Error {
@@ -53,7 +56,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class CommerceService {
   private readonly chainReaders = new Map<StellarNetwork, ChainReaders>();
-  private readonly directory: ShopifyDirectory;
+  private readonly directory: StoreDirectory;
   /** Id of the store defined by this instance's environment, when there is one. */
   readonly environmentMerchantId?: string;
   /** Where a quote's CLP → USDC rate comes from; built from the configuration unless the caller injected one (tests). */
@@ -64,7 +67,7 @@ export class CommerceService {
    * store is registered here with the configured payout address and caps), or a directory that resolves
    * the client of any registered store.
    */
-  constructor(readonly config: SetarehConfig, readonly db: SetarehDatabase, shopify: ShopifyClient | (ShopifyDirectory & { environmentStore?: ShopifyClient }), chain?: ChainReaders | ChainReadersByNetwork, fx?: FxRateProvider) {
+  constructor(readonly config: SetarehConfig, readonly db: SetarehDatabase, shopify: EnvironmentStore | (StoreDirectory & { environmentStore?: EnvironmentStore }), chain?: ChainReaders | ChainReadersByNetwork, fx?: FxRateProvider) {
     this.fx = fx ?? createFxProvider(config);
     const environmentStore = "clientFor" in shopify ? shopify.environmentStore : shopify;
     if (environmentStore) {
@@ -127,8 +130,16 @@ export class CommerceService {
     throw new CommerceError("merchant_required", "merchantId is required: this service has more than one store.", 400);
   }
 
-  shopifyFor(merchantId: string): ShopifyClient {
+  /** The platform that holds this store's catalog and orders, whatever the store's status. */
+  platformFor(merchantId: string): StorePlatform {
     return this.directory.clientFor(this.merchant(merchantId));
+  }
+
+  /** The Shopify client of a store, for operations that only exist there (scopes, webhooks, draft status). */
+  shopifyFor(merchantId: string): ShopifyClient {
+    const platform = this.platformFor(merchantId);
+    if (platform.kind === "native") throw new Error(`Store ${merchantId} is not on Shopify.`);
+    return platform as ShopifyClient;
   }
 
   /**
@@ -289,7 +300,7 @@ export class CommerceService {
   async checkAvailability(merchantId: string, variantId: string, quantity: number) {
     const merchant = this.sellingMerchant(merchantId);
     const variant = await this.directory.clientFor(merchant).getVariant(variantId);
-    if (!variant) throw new Error("Variant not found in Shopify.");
+    if (!variant) throw new Error("Variant not found in the store's catalog.");
     return { merchantId: merchant.id, product: variant.product, variantId, quantity, availability: availability(variant, quantity), checkedAt: new Date().toISOString() };
   }
 
@@ -405,7 +416,7 @@ export class CommerceService {
   async resumeInterruptedOrder(quoteId: string) {
     const quote = this.db.getQuote(quoteId);
     if (!quote || quote.status !== "creating_shopify_order") throw new Error("Quote is not creating_shopify_order.");
-    const draft = await this.shopifyFor(quote.merchantId).getDraftOrder(quote.shopifyDraftOrderId);
+    const draft = await this.platformFor(quote.merchantId).getDraftOrder(quote.shopifyDraftOrderId);
     if (draft?.order) return this.reconcilePaidDraftOrder(quoteId);
     if (!this.db.transitionQuote(quoteId, "creating_shopify_order", "payment_settled")) throw new Error("Quote changed while resuming.");
     return this.placePaidOrder(quoteId, true);
@@ -491,8 +502,8 @@ export class CommerceService {
     }
     try {
       // The paid order is finished in the quote's own store even if that store stopped taking new quotes meanwhile.
-      const shopify = this.shopifyFor(quote.merchantId);
-      for (const item of JSON.parse(quote.lineItemsJson) as ShopifyLineItem[]) {
+      const shopify = this.platformFor(quote.merchantId);
+      for (const item of JSON.parse(quote.lineItemsJson) as StoreLineItem[]) {
         const variant = await shopify.getVariant(item.variantId);
         if (!variant || !availability(variant, item.quantity).canPurchase) {
           this.db.updateQuoteStatus(quoteId, "out_of_stock");
@@ -529,7 +540,7 @@ export class CommerceService {
     if (!quote) throw new Error("Quote not found.");
     const payment = this.db.getPayment(quoteId);
     if (!payment) throw new Error("No settled Stellar payment exists for this quote.");
-    const shopify = this.shopifyFor(quote.merchantId);
+    const shopify = this.platformFor(quote.merchantId);
     const draft = await shopify.getDraftOrder(quote.shopifyDraftOrderId);
     const shopifyOrder = draft?.order;
     if (!shopifyOrder) throw new Error("The Shopify draft has not completed to an order or cannot be read with the current app scopes.");
