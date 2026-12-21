@@ -5,7 +5,7 @@ import type { MerchantRecord } from "./db.js";
  * verification never talk to a platform directly: they go through this interface, so a store can live on
  * Shopify or entirely inside Setareh ("native") without the payment path changing.
  */
-export type StorePlatformKind = "shopify" | "native";
+export type StorePlatformKind = "shopify" | "native" | "woocommerce";
 
 export type StoreAddress = { address1: string; address2?: string; city: string; province?: string; country: string; zip: string; firstName: string; lastName: string; phone?: string };
 export type StoreLineItem = { variantId: string; quantity: number };
