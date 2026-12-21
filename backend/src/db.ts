@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { currentCorrelationId, log } from "./log.js";
 import { NATIVE_VARIANT_PREFIX } from "./store-platform.js";
+import type { FulfilmentStatus, ImportApplyResult, ImportPreviewRecord, OrderFulfilment, PanelCatalogState, PanelSessionRecord, PanelVariantInput, PanelVariantRecord, StoredImportPayload } from "./panel-types.js";
 
 export type QuoteStatus = "quoted" | "payment_required" | "payment_submitted" | "payment_settled" | "creating_shopify_order" | "created" | "expired" | "out_of_stock" | "payment_failed" | "payment_unknown" | "shopify_failed" | "manual_review";
 
@@ -111,6 +112,11 @@ export type NativeVariantRecord = {
 
 /** What an import writes for one SKU; the variant is found by (store, sku), so its id survives re-imports. */
 export type NativeCatalogRow = { sku: string; product: string; variant: string; priceClp: number; stock: number | null; policy: NativeInventoryPolicy; imageUrl: string | null; status: NativeCatalogStatus };
+
+/** What an import does with the stock of a SKU the store already has: keep what is on record, or take the file's. */
+export type CatalogStockMode = "keep" | "replace";
+/** What an import did with one row. "unchanged": the store already had exactly this. */
+export type CatalogWriteResult = { sku: string; variantId: string; action: "created" | "updated" | "unchanged" };
 
 /** An item as it was when the draft was created: a later change of price or title never reaches it. */
 export type NativeDraftItem = { variantId: string; sku: string; title: string; quantity: number; unitPriceClp: number };
@@ -365,6 +371,7 @@ export class SetarehDatabase {
       this.db.exec("ALTER TABLE payment ADD COLUMN verification_json TEXT");
     }
     this.ensureUniqueTransactionIndex();
+    this.migrateStorePanel();
   }
 
   /**
@@ -890,37 +897,18 @@ export class SetarehDatabase {
    * Writes a validated catalog file in one transaction: every row or none. A SKU the store already has is
    * updated in place, keeping its variant id (quotes and drafts point at it); rows sharing a product title
    * hang from one product. Variants the file does not mention are left as they are.
+   *
+   * The stock of a SKU the store already has is kept unless `stock` is "replace": the file was exported at
+   * some earlier moment and the store may have sold since, so overwriting stock is always an explicit choice.
+   * A new SKU takes the file's stock either way (it has no other).
    */
-  importNativeCatalog(merchantId: string, rows: NativeCatalogRow[]): Array<{ sku: string; variantId: string; action: "created" | "updated" }> {
+  importNativeCatalog(merchantId: string, rows: NativeCatalogRow[], options: { stock?: CatalogStockMode } = {}): CatalogWriteResult[] {
     const merchant = this.getMerchant(merchantId);
     if (!merchant) throw new Error(`Merchant ${merchantId} is not registered.`);
     if (merchant.platform !== "native") throw new Error(`Store ${merchantId} keeps its catalog on ${merchant.platform}; a catalog can only be imported into a native store.`);
     return this.transaction(() => {
-      const at = now();
-      const findProduct = this.db.prepare("SELECT id FROM native_product WHERE merchant_id = ? AND title = ?");
-      const insertProduct = this.db.prepare("INSERT INTO native_product (id, merchant_id, title, handle, created_at) VALUES (?, ?, ?, ?, ?)");
-      const findVariant = this.db.prepare("SELECT id FROM native_variant WHERE merchant_id = ? AND sku = ?");
-      const insertVariant = this.db.prepare("INSERT INTO native_variant (id, merchant_id, product_id, sku, title, price_clp, stock, policy, status, image_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-      const updateVariant = this.db.prepare("UPDATE native_variant SET product_id = ?, title = ?, price_clp = ?, stock = ?, policy = ?, status = ?, image_url = ?, updated_at = ? WHERE merchant_id = ? AND id = ?");
-      const result: Array<{ sku: string; variantId: string; action: "created" | "updated" }> = [];
-      for (const row of rows) {
-        let productId = (findProduct.get(merchantId, row.product) as { id: string } | undefined)?.id;
-        if (!productId) {
-          productId = `${NATIVE_PRODUCT_PREFIX}${randomUUID()}`;
-          insertProduct.run(productId, merchantId, row.product, handleFrom(row.product), at);
-        }
-        const existing = (findVariant.get(merchantId, row.sku) as { id: string } | undefined)?.id;
-        if (existing) {
-          updateVariant.run(productId, row.variant, row.priceClp, row.stock, row.policy, row.status, row.imageUrl, at, merchantId, existing);
-          result.push({ sku: row.sku, variantId: existing, action: "updated" });
-        } else {
-          const id = `${NATIVE_VARIANT_PREFIX}${randomUUID()}`;
-          insertVariant.run(id, merchantId, productId, row.sku, row.variant, row.priceClp, row.stock, row.policy, row.status, row.imageUrl, at, at);
-          result.push({ sku: row.sku, variantId: id, action: "created" });
-        }
-      }
-      // A product renamed in the file leaves its old row with no variants; nothing points at products but variants.
-      this.db.prepare("DELETE FROM native_product WHERE merchant_id = ? AND id NOT IN (SELECT product_id FROM native_variant WHERE merchant_id = ?)").run(merchantId, merchantId);
+      const result = this.writeNativeCatalogRows(merchantId, rows, options.stock ?? "keep");
+      if (result.some((row) => row.action !== "unchanged")) this.touchPanelCatalog(merchantId, "import");
       return result;
     });
   }
@@ -1045,6 +1033,279 @@ export class SetarehDatabase {
       order: row.order_id === null || row.order_id === undefined ? null : { id: String(row.order_id), number: Number(row.order_number), completedAt: String(row.completed_at), paymentEvidenceJson: row.payment_evidence_json === null || row.payment_evidence_json === undefined ? null : String(row.payment_evidence_json) },
       personalDataPurgedAt: row.personal_data_purged_at === null || row.personal_data_purged_at === undefined ? null : String(row.personal_data_purged_at),
     };
+  }
+
+  // ---------------------------------------------------------------------------------------------------
+  // Store panel: the web panel where the owner of a native store runs it (panel.ts decides the rules).
+  // Sessions, login links, import previews, fulfilment and the owner's own catalog edits.
+  // Every statement below is scoped by merchant_id: a session of one store never reaches another's rows.
+  // ---------------------------------------------------------------------------------------------------
+
+  private migrateStorePanel() {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS panel_login_token (
+        token_hash TEXT PRIMARY KEY, merchant_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT,
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS panel_session (
+        id_hash TEXT PRIMARY KEY, merchant_id TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL, revoked_at TEXT,
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS panel_session_merchant ON panel_session (merchant_id);
+      CREATE TABLE IF NOT EXISTS panel_import_preview (
+        id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+        format TEXT NOT NULL, file_name TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL, fingerprint TEXT NOT NULL,
+        applied_at TEXT, summary_json TEXT,
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS panel_import_preview_merchant ON panel_import_preview (merchant_id, created_at);
+      CREATE TABLE IF NOT EXISTS panel_order_fulfilment (
+        merchant_id TEXT NOT NULL, order_number INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'shipped')), tracking_note TEXT NOT NULL DEFAULT '',
+        shipped_at TEXT, updated_at TEXT NOT NULL,
+        PRIMARY KEY (merchant_id, order_number),
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS panel_catalog_state (
+        merchant_id TEXT PRIMARY KEY, updated_at TEXT NOT NULL, source TEXT NOT NULL,
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+    `);
+  }
+
+  /**
+   * Stores the hash of a single-use login link. A new link cancels any unused earlier one of the same store,
+   * so at most one link per store can open a session at any moment.
+   */
+  createPanelLoginToken(tokenHash: string, merchantId: string, expiresAt: string, at = Date.now()) {
+    const iso = new Date(at).toISOString();
+    this.db.prepare("DELETE FROM panel_login_token WHERE expires_at <= ?").run(new Date(at - SETUP_TOKEN_RETENTION_MS).toISOString());
+    this.db.prepare("UPDATE panel_login_token SET expires_at = ? WHERE merchant_id = ? AND used_at IS NULL AND expires_at > ?").run(iso, merchantId, iso);
+    this.db.prepare("INSERT INTO panel_login_token (token_hash, merchant_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(tokenHash, merchantId, iso, expiresAt);
+  }
+
+  /** The store a login link would open, without spending it. Undefined for anything that cannot be redeemed. */
+  peekPanelLoginToken(tokenHash: string, at = Date.now()): { merchantId: string } | undefined {
+    const row = this.db.prepare("SELECT merchant_id FROM panel_login_token WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").get(tokenHash, new Date(at).toISOString()) as { merchant_id: string } | undefined;
+    return row ? { merchantId: String(row.merchant_id) } : undefined;
+  }
+
+  /** Spends the link in the statement that checks it: one link opens one session, whatever races for it. */
+  consumePanelLoginToken(tokenHash: string, at = Date.now()): { merchantId: string } | undefined {
+    const iso = new Date(at).toISOString();
+    const row = this.db.prepare("UPDATE panel_login_token SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING merchant_id").get(iso, tokenHash, iso) as { merchant_id: string } | undefined;
+    return row ? { merchantId: String(row.merchant_id) } : undefined;
+  }
+
+  /** `expiresAt` is the absolute end of the session; the idle limit is applied on every read. */
+  createPanelSession(idHash: string, merchantId: string, expiresAt: string, at = Date.now()) {
+    const iso = new Date(at).toISOString();
+    // Rows that ended more than a week ago say nothing anybody still needs.
+    this.db.prepare("DELETE FROM panel_session WHERE expires_at <= ?").run(new Date(at - SETUP_TOKEN_RETENTION_MS).toISOString());
+    this.db.prepare("INSERT INTO panel_session (id_hash, merchant_id, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(idHash, merchantId, iso, iso, expiresAt);
+  }
+
+  /**
+   * The session with this hash if it is still alive: not revoked, inside its absolute lifetime and used within
+   * `idleMs`. Reading it counts as use (written at most once a minute).
+   */
+  findPanelSession(idHash: string, idleMs: number, at = Date.now()): PanelSessionRecord | undefined {
+    const iso = new Date(at).toISOString();
+    const row = this.db.prepare("SELECT merchant_id, created_at, last_seen_at, expires_at FROM panel_session WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ?")
+      .get(idHash, iso, new Date(at - idleMs).toISOString()) as { merchant_id: string; created_at: string; last_seen_at: string; expires_at: string } | undefined;
+    if (!row) return undefined;
+    let lastSeenAt = String(row.last_seen_at);
+    if (at - new Date(lastSeenAt).getTime() >= 60_000) {
+      this.db.prepare("UPDATE panel_session SET last_seen_at = ? WHERE id_hash = ?").run(iso, idHash);
+      lastSeenAt = iso;
+    }
+    return { merchantId: String(row.merchant_id), createdAt: String(row.created_at), lastSeenAt, expiresAt: String(row.expires_at) };
+  }
+
+  revokePanelSession(idHash: string, at = Date.now()) {
+    return this.db.prepare("UPDATE panel_session SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL").run(new Date(at).toISOString(), idHash).changes === 1;
+  }
+
+  /** Ends every session of a store and cancels its unused login links. Returns how many sessions were still open. */
+  revokePanelSessions(merchantId: string, at = Date.now()): number {
+    const iso = new Date(at).toISOString();
+    this.db.prepare("UPDATE panel_login_token SET expires_at = ? WHERE merchant_id = ? AND used_at IS NULL AND expires_at > ?").run(iso, merchantId, iso);
+    return Number(this.db.prepare("UPDATE panel_session SET revoked_at = ? WHERE merchant_id = ? AND revoked_at IS NULL AND expires_at > ?").run(iso, merchantId, iso).changes);
+  }
+
+  /** Sessions of a store that have not been revoked nor reached their absolute end (idle ones included). */
+  countPanelSessions(merchantId: string, at = Date.now()): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM panel_session WHERE merchant_id = ? AND revoked_at IS NULL AND expires_at > ?").get(merchantId, new Date(at).toISOString()) as { n: number };
+    return Number(row.n);
+  }
+
+  /** The rows of an import, written inside the caller's transaction. A row equal to what the store has is not rewritten. */
+  private writeNativeCatalogRows(merchantId: string, rows: NativeCatalogRow[], stockMode: CatalogStockMode): CatalogWriteResult[] {
+    const at = now();
+    const findProduct = this.db.prepare("SELECT id FROM native_product WHERE merchant_id = ? AND title = ?");
+    const insertProduct = this.db.prepare("INSERT INTO native_product (id, merchant_id, title, handle, created_at) VALUES (?, ?, ?, ?, ?)");
+    const findVariant = this.db.prepare("SELECT id, product_id, title, price_clp, stock, policy, status, image_url FROM native_variant WHERE merchant_id = ? AND sku = ?");
+    const insertVariant = this.db.prepare("INSERT INTO native_variant (id, merchant_id, product_id, sku, title, price_clp, stock, policy, status, image_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const updateVariant = this.db.prepare("UPDATE native_variant SET product_id = ?, title = ?, price_clp = ?, stock = ?, policy = ?, status = ?, image_url = ?, updated_at = ? WHERE merchant_id = ? AND id = ?");
+    const result: CatalogWriteResult[] = [];
+    for (const row of rows) {
+      let productId = (findProduct.get(merchantId, row.product) as { id: string } | undefined)?.id;
+      if (!productId) {
+        productId = `${NATIVE_PRODUCT_PREFIX}${randomUUID()}`;
+        insertProduct.run(productId, merchantId, row.product, handleFrom(row.product), at);
+      }
+      const existing = findVariant.get(merchantId, row.sku) as { id: string; product_id: string; title: string; price_clp: number; stock: number | null; policy: string; status: string; image_url: string | null } | undefined;
+      if (existing) {
+        const stock = stockMode === "replace" ? row.stock : existing.stock === null ? null : Number(existing.stock);
+        const same = existing.product_id === productId && existing.title === row.variant && Number(existing.price_clp) === row.priceClp && (existing.stock === null ? null : Number(existing.stock)) === stock
+          && existing.policy === row.policy && existing.status === row.status && (existing.image_url ?? null) === row.imageUrl;
+        if (!same) updateVariant.run(productId, row.variant, row.priceClp, stock, row.policy, row.status, row.imageUrl, at, merchantId, existing.id);
+        result.push({ sku: row.sku, variantId: String(existing.id), action: same ? "unchanged" : "updated" });
+      } else {
+        const id = `${NATIVE_VARIANT_PREFIX}${randomUUID()}`;
+        insertVariant.run(id, merchantId, productId, row.sku, row.variant, row.priceClp, row.stock, row.policy, row.status, row.imageUrl, at, at);
+        result.push({ sku: row.sku, variantId: id, action: "created" });
+      }
+    }
+    // A product renamed in the file leaves its old row with no variants; nothing points at products but variants.
+    this.db.prepare("DELETE FROM native_product WHERE merchant_id = ? AND id NOT IN (SELECT product_id FROM native_variant WHERE merchant_id = ?)").run(merchantId, merchantId);
+    return result;
+  }
+
+  /** Records that the catalog was changed on purpose (an import, an edit), which is what the panel's "last updated" shows. */
+  touchPanelCatalog(merchantId: string, source: "import" | "edit") {
+    this.db.prepare("INSERT INTO panel_catalog_state (merchant_id, updated_at, source) VALUES (?, ?, ?) ON CONFLICT(merchant_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source").run(merchantId, now(), source);
+  }
+
+  /** For a catalog loaded before the panel existed, the newest variant's creation stands in. Null for an empty catalog. */
+  getPanelCatalogState(merchantId: string): PanelCatalogState {
+    const row = this.db.prepare("SELECT updated_at, source FROM panel_catalog_state WHERE merchant_id = ?").get(merchantId) as { updated_at: string; source: string } | undefined;
+    if (row) return { updatedAt: String(row.updated_at), source: row.source === "import" ? "import" : "edit" };
+    const created = this.db.prepare("SELECT MAX(created_at) AS at FROM native_variant WHERE merchant_id = ?").get(merchantId) as { at: string | null };
+    return created.at ? { updatedAt: String(created.at), source: "created" } : null;
+  }
+
+  listPanelVariants(merchantId: string): PanelVariantRecord[] {
+    const rows = this.db.prepare(`${NATIVE_VARIANT_SELECT} WHERE v.merchant_id = ? ORDER BY p.title, v.title, v.sku`).all(merchantId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({ ...nativeVariantFromRow(row), updatedAt: String(row.updated_at) }));
+  }
+
+  /** The owner's edit of one variant. False when this store has no such variant (another store's id included). */
+  updatePanelVariant(merchantId: string, variantId: string, change: { priceClp: number; stock: number | null; status: NativeCatalogStatus }) {
+    return this.transaction(() => {
+      const changed = this.db.prepare("UPDATE native_variant SET price_clp = ?, stock = ?, status = ?, updated_at = ? WHERE merchant_id = ? AND id = ?").run(change.priceClp, change.stock, change.status, now(), merchantId, variantId).changes === 1;
+      if (changed) this.touchPanelCatalog(merchantId, "edit");
+      return changed;
+    });
+  }
+
+  /**
+   * Adds variants typed into the panel's form, under the product with that title (created if the store has
+   * none). All of them or none; a SKU the store already has refuses the whole form and is reported by name.
+   */
+  createPanelProduct(merchantId: string, input: { title: string; imageUrl: string | null; variants: PanelVariantInput[] }): { ok: true; variantIds: string[] } | { ok: false; takenSkus: string[] } {
+    return this.transaction(() => {
+      const findVariant = this.db.prepare("SELECT 1 AS present FROM native_variant WHERE merchant_id = ? AND sku = ?");
+      const takenSkus = input.variants.map((variant) => variant.sku).filter((sku) => findVariant.get(merchantId, sku));
+      if (takenSkus.length > 0) return { ok: false as const, takenSkus };
+      const written = this.writeNativeCatalogRows(merchantId, input.variants.map((variant) => ({ sku: variant.sku, product: input.title, variant: variant.title, priceClp: variant.priceClp, stock: variant.stock, policy: variant.policy, imageUrl: input.imageUrl, status: variant.status })), "replace");
+      this.touchPanelCatalog(merchantId, "edit");
+      return { ok: true as const, variantIds: written.map((row) => row.variantId) };
+    });
+  }
+
+  /**
+   * Takes a variant out of the catalog. One that any draft or order ever pointed at is archived instead of
+   * deleted: the order keeps its lines, and its history must keep pointing at something.
+   */
+  removePanelVariant(merchantId: string, variantId: string): "deleted" | "archived" | "not_found" {
+    return this.transaction(() => {
+      const variant = this.db.prepare("SELECT product_id FROM native_variant WHERE merchant_id = ? AND id = ?").get(merchantId, variantId) as { product_id: string } | undefined;
+      if (!variant) return "not_found" as const;
+      this.touchPanelCatalog(merchantId, "edit");
+      const referenced = this.db.prepare("SELECT 1 AS present FROM native_draft_item WHERE variant_id = ? LIMIT 1").get(variantId);
+      if (referenced) {
+        this.db.prepare("UPDATE native_variant SET status = 'archived', updated_at = ? WHERE merchant_id = ? AND id = ?").run(now(), merchantId, variantId);
+        return "archived" as const;
+      }
+      this.db.prepare("DELETE FROM native_variant WHERE merchant_id = ? AND id = ?").run(merchantId, variantId);
+      this.db.prepare("DELETE FROM native_product WHERE merchant_id = ? AND id = ? AND id NOT IN (SELECT product_id FROM native_variant WHERE merchant_id = ?)").run(merchantId, String(variant.product_id), merchantId);
+      return "deleted" as const;
+    });
+  }
+
+  /** Keeps a parsed import until its owner confirms it or it expires. Older unapplied previews of the store are dropped. */
+  savePanelImportPreview(input: { id: string; merchantId: string; expiresAt: string; format: string; fileName: string; payloadJson: string; fingerprint: string }) {
+    const at = now();
+    this.db.prepare("DELETE FROM panel_import_preview WHERE applied_at IS NULL AND (merchant_id = ? OR expires_at <= ?)").run(input.merchantId, at);
+    this.db.prepare("INSERT INTO panel_import_preview (id, merchant_id, created_at, expires_at, format, file_name, payload_json, fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(input.id, input.merchantId, at, input.expiresAt, input.format, input.fileName, input.payloadJson, input.fingerprint);
+  }
+
+  /** Drops a preview nobody confirmed. One that was applied stays as the record of that import. */
+  deletePanelImportPreview(merchantId: string, id: string) {
+    return this.db.prepare("DELETE FROM panel_import_preview WHERE merchant_id = ? AND id = ? AND applied_at IS NULL").run(merchantId, id).changes === 1;
+  }
+
+  /** A preview of this store, whatever its state; the caller reads `appliedAt` and `expiresAt`. */
+  getPanelImportPreview(merchantId: string, id: string): ImportPreviewRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM panel_import_preview WHERE merchant_id = ? AND id = ?").get(merchantId, id) as Record<string, unknown> | undefined;
+    return row ? this.importPreviewFromRow(row) : undefined;
+  }
+
+  /** The last import the owner confirmed in the panel. */
+  lastAppliedPanelImport(merchantId: string): ImportPreviewRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM panel_import_preview WHERE merchant_id = ? AND applied_at IS NOT NULL ORDER BY applied_at DESC LIMIT 1").get(merchantId) as Record<string, unknown> | undefined;
+    return row ? this.importPreviewFromRow(row) : undefined;
+  }
+
+  private importPreviewFromRow(row: Record<string, unknown>): ImportPreviewRecord {
+    const text = (value: unknown) => (value === null || value === undefined ? null : String(value));
+    return { id: String(row.id), merchantId: String(row.merchant_id), createdAt: String(row.created_at), expiresAt: String(row.expires_at), format: String(row.format), fileName: String(row.file_name), payloadJson: String(row.payload_json), fingerprint: String(row.fingerprint), appliedAt: text(row.applied_at), summaryJson: text(row.summary_json) };
+  }
+
+  /**
+   * Applies a stored preview: the rows it holds, and nothing read again from any upload. One transaction
+   * checks that the preview is this store's, unexpired and unapplied, that the catalog is still the one it was
+   * computed against (`fingerprintOf` over the current variants must equal the stored one), writes the rows,
+   * pauses what the file does not mention when asked to, and marks the preview applied so it cannot run twice.
+   */
+  applyPanelImport(merchantId: string, previewId: string, input: { stock: CatalogStockMode; pauseMissing: boolean; fingerprintOf: (variants: NativeVariantRecord[]) => string; at?: number }): ImportApplyResult {
+    return this.transaction(() => {
+      const at = new Date(input.at ?? Date.now()).toISOString();
+      const preview = this.getPanelImportPreview(merchantId, previewId);
+      if (!preview || preview.appliedAt !== null || preview.expiresAt <= at) return { ok: false as const, reason: "gone" as const };
+      if (input.fingerprintOf(this.listNativeVariants(merchantId)) !== preview.fingerprint) return { ok: false as const, reason: "stale" as const };
+      const payload = JSON.parse(preview.payloadJson) as StoredImportPayload;
+      const written = this.writeNativeCatalogRows(merchantId, payload.rows, input.stock);
+      let paused = 0;
+      if (input.pauseMissing) {
+        const present = new Set(payload.presentSkus);
+        const pause = this.db.prepare("UPDATE native_variant SET status = 'draft', updated_at = ? WHERE merchant_id = ? AND id = ? AND status = 'active'");
+        for (const variant of this.listNativeVariants(merchantId)) if (variant.status === "active" && !present.has(variant.sku)) paused += Number(pause.run(at, merchantId, variant.id).changes);
+      }
+      const count = (action: CatalogWriteResult["action"]) => written.filter((row) => row.action === action).length;
+      const summary = { created: count("created"), updated: count("updated"), unchanged: count("unchanged"), paused, stock: input.stock };
+      this.db.prepare("UPDATE panel_import_preview SET applied_at = ?, payload_json = '', summary_json = ? WHERE merchant_id = ? AND id = ?").run(at, JSON.stringify(summary), merchantId, previewId);
+      this.touchPanelCatalog(merchantId, "import");
+      return { ok: true as const, created: summary.created, updated: summary.updated, unchanged: summary.unchanged, paused };
+    });
+  }
+
+  /** The fulfilment the owner recorded for each order number of this store; an order with no row is pending. */
+  listOrderFulfilments(merchantId: string): Map<number, OrderFulfilment> {
+    const rows = this.db.prepare("SELECT order_number, status, tracking_note, shipped_at, updated_at FROM panel_order_fulfilment WHERE merchant_id = ?").all(merchantId) as Array<Record<string, unknown>>;
+    return new Map(rows.map((row) => [Number(row.order_number), { orderNumber: Number(row.order_number), status: row.status === "shipped" ? "shipped" as const : "pending" as const, trackingNote: String(row.tracking_note), shippedAt: row.shipped_at === null ? null : String(row.shipped_at), updatedAt: String(row.updated_at) }]));
+  }
+
+  /** Written only for an order this store has (the statement checks it); false otherwise. */
+  setOrderFulfilment(merchantId: string, orderNumber: number, status: FulfilmentStatus, trackingNote: string) {
+    const at = now();
+    return this.db.prepare(`INSERT INTO panel_order_fulfilment (merchant_id, order_number, status, tracking_note, shipped_at, updated_at)
+      SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM native_draft WHERE merchant_id = ? AND order_number = ? AND status = 'completed')
+      ON CONFLICT(merchant_id, order_number) DO UPDATE SET status = excluded.status, tracking_note = excluded.tracking_note, shipped_at = excluded.shipped_at, updated_at = excluded.updated_at`)
+      .run(merchantId, orderNumber, status, trackingNote, status === "shipped" ? at : null, at, merchantId, orderNumber).changes === 1;
   }
 
   markManualReview(quoteId: string) { this.updateQuoteStatus(quoteId, "manual_review"); }

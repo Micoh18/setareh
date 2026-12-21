@@ -115,9 +115,10 @@ test("importing a valid file creates the catalog; importing it again updates it 
     assert.notEqual(before[0].productId, before[2].productId);
 
     // New price and stock, a variant moved to a renamed product, one new SKU; TAZA-01 is not in the file.
-    const second = importCatalog(run.db, "tienda-nativa", [HEADER, "GATO-AZUL,Gato mago,Azul,6000,9,DENY,,active", "GATO-ROJO,Gato hechicero,Rojo,5500,2,CONTINUE,,active", "GATO-VERDE,Gato mago,Verde,5000,1,,,"].join("\r\n"));
+    // The stock is asked to be replaced: without that, a re-import keeps the stock on record (next test).
+    const second = importCatalog(run.db, "tienda-nativa", [HEADER, "GATO-AZUL,Gato mago,Azul,6000,9,DENY,,active", "GATO-ROJO,Gato hechicero,Rojo,5500,2,CONTINUE,,active", "GATO-VERDE,Gato mago,Verde,5000,1,,,"].join("\r\n"), { stock: "replace" });
     assert.ok(second.ok);
-    assert.deepEqual({ created: second.created, updated: second.updated }, { created: 1, updated: 2 });
+    assert.deepEqual({ created: second.created, updated: second.updated, unchanged: second.unchanged, stock: second.stock }, { created: 1, updated: 2, unchanged: 0, stock: "replace" });
     const after = run.db.listNativeVariants("tienda-nativa");
     const id = (list: typeof after, sku: string) => list.find((variant) => variant.sku === sku)?.id;
     for (const sku of ["GATO-AZUL", "GATO-ROJO", "TAZA-01"]) assert.equal(id(after, sku), id(before, sku), `${sku} keeps its id`);
@@ -127,6 +128,29 @@ test("importing a valid file creates the catalog; importing it again updates it 
       ["GATO-VERDE", "Gato mago", 5000, 1, "DENY", null],
       ["TAZA-01", "Taza de greda, grande", 12990, 0, "CONTINUE", null],
     ], "a SKU the file does not mention is left as it was");
+  } finally { run.close(); }
+});
+
+test("importing again keeps the stock on record unless the import is told to replace it", () => {
+  const run = fixture();
+  try {
+    assert.ok(importCatalog(run.db, "tienda-nativa", CATALOG).ok);
+    // The store sold two units and stopped tracking another product since the file was written.
+    run.db.setNativeStock("tienda-nativa", "GATO-AZUL", 3);
+    run.db.setNativeStock("tienda-nativa", "TAZA-01", null);
+    const file = [HEADER, "GATO-AZUL,Gato mago,Azul,6000,5,DENY,,active", "GATO-ROJO,Gato mago,Rojo,5500,,DENY,,active", "TAZA-01,\"Taza de greda, grande\",,12990,0,CONTINUE,,draft", "NUEVO-1,Nuevo,,1000,7,,,"].join("\n");
+    const stockOf = () => Object.fromEntries(run.db.listNativeVariants("tienda-nativa").map((variant) => [variant.sku, variant.stock]));
+
+    const kept = importCatalog(run.db, "tienda-nativa", file);
+    assert.ok(kept.ok);
+    assert.deepEqual({ created: kept.created, updated: kept.updated, unchanged: kept.unchanged, stock: kept.stock }, { created: 1, updated: 1, unchanged: 2, stock: "keep" }, "keeping is the default; only the new price counts as a change");
+    assert.deepEqual(stockOf(), { "GATO-AZUL": 3, "GATO-ROJO": null, "TAZA-01": null, "NUEVO-1": 7 }, "stock on record is kept; a new SKU takes the file's");
+    assert.equal(run.db.listNativeVariants("tienda-nativa").find((variant) => variant.sku === "GATO-AZUL")?.priceClp, 6000, "prices and data are still updated");
+
+    const replaced = importCatalog(run.db, "tienda-nativa", file, { stock: "replace" });
+    assert.ok(replaced.ok);
+    assert.deepEqual({ created: replaced.created, updated: replaced.updated, unchanged: replaced.unchanged }, { created: 0, updated: 2, unchanged: 2 });
+    assert.deepEqual(stockOf(), { "GATO-AZUL": 5, "GATO-ROJO": null, "TAZA-01": 0, "NUEVO-1": 7 });
   } finally { run.close(); }
 });
 
@@ -184,6 +208,19 @@ test("the commands: create-native, catalog import, list and stock, and the refus
     const imported = cli("catalog", "import", "feria-temuco", "--file", file);
     assert.equal(imported.status, 0, imported.stderr);
     assert.deepEqual({ imported: json(imported).imported, created: json(imported).created, updated: json(imported).updated }, { imported: true, created: 3, updated: 0 });
+
+    // The same file with other stock: kept by default, replaced only with the flag, and an unknown value is refused.
+    const restock = run.file("stock.csv", CATALOG.replace("Azul,5000,5,", "Azul,5000,40,"));
+    const keptStock = cli("catalog", "import", "feria-temuco", "--file", restock);
+    assert.equal(keptStock.status, 0, keptStock.stderr);
+    assert.deepEqual({ stock: json(keptStock).stock, updated: json(keptStock).updated, unchanged: json(keptStock).unchanged }, { stock: "keep", updated: 0, unchanged: 3 });
+    assert.match(json(keptStock).note, /--stock replace/);
+    assert.equal(json(cli("catalog", "list", "feria-temuco")).variants.find((variant: { sku: string }) => variant.sku === "GATO-AZUL").stock, 5);
+    assert.notEqual(cli("catalog", "import", "feria-temuco", "--file", restock, "--stock", "maybe").status, 0);
+    const replacedStock = cli("catalog", "import", "feria-temuco", "--file", restock, "--stock", "replace");
+    assert.deepEqual({ stock: json(replacedStock).stock, updated: json(replacedStock).updated }, { stock: "replace", updated: 1 });
+    assert.equal(json(cli("catalog", "list", "feria-temuco")).variants.find((variant: { sku: string }) => variant.sku === "GATO-AZUL").stock, 40);
+    assert.equal(cli("catalog", "import", "feria-temuco", "--file", file, "--stock", "replace").status, 0, "back to the file the rest of this test expects");
 
     const listed = cli("catalog", "list", "feria-temuco");
     assert.equal(listed.status, 0, listed.stderr);

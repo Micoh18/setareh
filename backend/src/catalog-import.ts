@@ -1,4 +1,4 @@
-import type { NativeCatalogRow, NativeCatalogStatus, SetarehDatabase } from "./db.js";
+import type { CatalogStockMode, CatalogWriteResult, NativeCatalogRow, NativeCatalogStatus, SetarehDatabase } from "./db.js";
 import { DEFAULT_VARIANT_TITLE } from "./native-store.js";
 
 /**
@@ -12,8 +12,9 @@ import { DEFAULT_VARIANT_TITLE } from "./native-store.js";
  * RFC 4180: fields separated by commas, records by CRLF or LF; a field in double quotes may hold commas,
  * line breaks and quotes (written twice). A leading byte-order mark, which Excel adds, is dropped.
  * Returns every record, blank lines included as a single empty field, so callers can report line numbers.
+ * `delimiter` is a comma unless the caller found the file uses another (a spreadsheet set to Spanish writes ";").
  */
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, delimiter = ","): string[][] {
   const input = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const records: string[][] = [];
   let record: string[] = [];
@@ -38,11 +39,11 @@ export function parseCsv(text: string): string[][] {
         index += 1;
       }
       const next = input[index];
-      if (next !== undefined && next !== "," && next !== "\n" && next !== "\r") throw new Error(`Line ${line}: unexpected text after a closing quote.`);
+      if (next !== undefined && next !== delimiter && next !== "\n" && next !== "\r") throw new Error(`Line ${line}: unexpected text after a closing quote.`);
       // An empty quoted field would read as "no field started yet" above; nothing can follow it but a separator anyway.
       continue;
     }
-    if (char === ",") { record.push(field); field = ""; index += 1; continue; }
+    if (char === delimiter) { record.push(field); field = ""; index += 1; continue; }
     if (char === "\r" && input[index + 1] === "\n") { endRecord(); index += 2; line += 1; continue; }
     if (char === "\n" || char === "\r") { endRecord(); index += 1; line += 1; continue; }
     field += char;
@@ -140,17 +141,25 @@ export function parseCatalogCsv(text: string): ParsedCatalog {
 }
 
 export type CatalogImportResult =
-  | { ok: true; created: number; updated: number; variants: Array<{ sku: string; variantId: string; action: "created" | "updated" }> }
+  | { ok: true; created: number; updated: number; unchanged: number; stock: CatalogStockMode; variants: CatalogWriteResult[] }
   | { ok: false; errors: CatalogRowError[] };
 
-/** Imports a catalog file into a native store: all of it, or, with any invalid row, none of it. */
-export function importCatalog(db: SetarehDatabase, merchantId: string, csvText: string): CatalogImportResult {
+/**
+ * Imports a catalog file into a native store: all of it, or, with any invalid row, none of it.
+ *
+ * `stock` says what happens to the stock of a SKU the store already has. The default keeps it: a file is a
+ * picture of some earlier moment, and writing its stock over a store that has sold since puts units back on
+ * the shelf that are no longer there. "replace" takes the file's stock, and has to be asked for.
+ */
+export function importCatalog(db: SetarehDatabase, merchantId: string, csvText: string, options: { stock?: CatalogStockMode } = {}): CatalogImportResult {
   const merchant = db.getMerchant(merchantId);
   if (!merchant) throw new Error(`Merchant ${merchantId} is not registered. Run: npm run merchant -- list`);
   // Refused before the file is even read: on Shopify the catalog is Shopify's, and a copy here would never be sold from.
   if (merchant.platform !== "native") throw new Error(`Store ${merchantId} keeps its catalog on ${merchant.platform}; a catalog can only be imported into a native store.`);
   const parsed = parseCatalogCsv(csvText);
   if (parsed.errors.length > 0) return { ok: false, errors: parsed.errors };
-  const variants = db.importNativeCatalog(merchantId, parsed.rows);
-  return { ok: true, created: variants.filter((variant) => variant.action === "created").length, updated: variants.filter((variant) => variant.action === "updated").length, variants };
+  const stock = options.stock ?? "keep";
+  const variants = db.importNativeCatalog(merchantId, parsed.rows, { stock });
+  const count = (action: CatalogWriteResult["action"]) => variants.filter((variant) => variant.action === action).length;
+  return { ok: true, created: count("created"), updated: count("updated"), unchanged: count("unchanged"), stock, variants };
 }

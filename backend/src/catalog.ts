@@ -11,15 +11,17 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
 
 /**
  * Operator command for the catalog of a native store (one whose products, stock and orders Setareh holds).
- *   npm run catalog -- import <merchantId> --file <path.csv>
+ *   npm run catalog -- import <merchantId> --file <path.csv> [--stock keep|replace]
  *       columns: sku,product,variant,price_clp,stock,policy,image_url,status (header required)
  *       A SKU the store already has is updated and keeps its variant id; one invalid row imports nothing.
- *       The file's stock replaces the stock on record: export the current one first if the store has sold since.
+ *       The stock of a SKU the store already has is kept (--stock keep, the default): the store may have sold
+ *       since the file was written. --stock replace writes the file's stock over it. A new SKU always takes
+ *       the file's stock.
  *   npm run catalog -- list <merchantId>
  *   npm run catalog -- stock <merchantId> <sku> <quantity>     a whole number, or "untracked"
  * A store on Shopify is refused: its catalog is Shopify's.
  */
-const USAGE = "Usage: npm run catalog -- import <merchantId> --file <path.csv> | list <merchantId> | stock <merchantId> <sku> <quantity|untracked>";
+const USAGE = "Usage: npm run catalog -- import <merchantId> --file <path.csv> [--stock keep|replace] | list <merchantId> | stock <merchantId> <sku> <quantity|untracked>";
 
 const [command, ...rest] = process.argv.slice(2);
 const positional = rest.filter((value, index) => !value.startsWith("--") && !rest[index - 1]?.startsWith("--"));
@@ -42,13 +44,19 @@ try {
     const merchant = nativeStore(target);
     const file = option("file");
     if (!file || file.startsWith("--")) throw new Error(USAGE);
-    const result = importCatalog(database, merchant.id, readFileSync(resolve(process.cwd(), file), "utf8"));
+    const stock = option("stock") ?? "keep";
+    if (stock !== "keep" && stock !== "replace") throw new Error(`--stock must be keep or replace. ${USAGE}`);
+    const result = importCatalog(database, merchant.id, readFileSync(resolve(process.cwd(), file), "utf8"), { stock });
     if (!result.ok) {
       print({ imported: false, merchant: merchant.id, message: "Nothing was imported: fix these rows and run the import again.", errors: result.errors });
       process.exitCode = 1;
     } else {
       log("info", "catalog.imported", { merchantId: merchant.id, amount: result.variants.length });
-      print({ imported: true, merchant: merchant.id, created: result.created, updated: result.updated, variants: result.variants });
+      print({
+        imported: true, merchant: merchant.id, created: result.created, updated: result.updated, unchanged: result.unchanged, stock: result.stock,
+        note: result.stock === "keep" ? "The stock of SKUs the store already had was kept. To write the file's stock over it, run the import again with --stock replace." : "The file's stock replaced the stock on record.",
+        variants: result.variants,
+      });
     }
   } else if (command === "list") {
     const merchant = nativeStore(target);
