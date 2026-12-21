@@ -184,7 +184,7 @@ function registerSetupRoutes(app: ReturnType<typeof express>, path: SetupPath, s
       const pending = findSetupToken(service.db, body.token);
       const merchant = pending?.state === "live" ? service.db.getMerchantByShop(pending.shop) : undefined;
       if (!pending || pending.state !== "live" || !merchant) return gone(response, pending);
-      native = merchant.platform === "native";
+      native = merchant.platform !== "shopify";
       // Checked on the store's current network; the page itself cannot change that network.
       const { form, errors } = await validateSetupForm(body, checkRecipient, asNetwork(merchant.network));
       if (Object.keys(errors).length > 0) {
