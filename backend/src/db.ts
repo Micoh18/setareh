@@ -76,8 +76,8 @@ export type MerchantStatus = "pending_setup" | "active" | "disabled";
 export type MerchantRecord = {
   id: string;
   name: string;
-  /** Where the store keeps its catalog and orders: "shopify", or "native" when Setareh itself holds them. */
-  platform: "shopify" | "native";
+  /** Where the store keeps its catalog and orders: "shopify", "woocommerce", or "native" when Setareh itself holds them. */
+  platform: "shopify" | "native" | "woocommerce";
   /** The store's Shopify domain; for a native store, its own id (there is no outside domain). */
   shopDomain: string;
   shopifyCredentialsRef: string;
@@ -288,6 +288,12 @@ export class SetarehDatabase {
       CREATE TABLE IF NOT EXISTS native_sequence (
         merchant_id TEXT NOT NULL, name TEXT NOT NULL, value INTEGER NOT NULL,
         PRIMARY KEY (merchant_id, name),
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS woocommerce_store (
+        merchant_id TEXT PRIMARY KEY, store_url TEXT NOT NULL,
+        consumer_key_enc TEXT NOT NULL, consumer_secret_enc TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         FOREIGN KEY (merchant_id) REFERENCES merchant(id)
       ) STRICT;
     `);
@@ -1103,6 +1109,51 @@ export class SetarehDatabase {
     const row = this.db.prepare("SELECT personal_data_purged_at FROM quote WHERE id = ?").get(quoteId) as { personal_data_purged_at: string | null } | undefined;
     return row?.personal_data_purged_at ?? null;
   }
+
+  // ---------------------------------------------------------------------------------------------------
+  // WooCommerce stores: where each one is reached and the REST API key it gave Setareh (woocommerce-store.ts
+  // builds the client). The consumer key and secret arrive here already encrypted and leave the same way:
+  // this class never sees them in the clear. Every statement is scoped by merchant_id.
+  // ---------------------------------------------------------------------------------------------------
+
+  /**
+   * Registers a store that keeps its catalog and orders in WooCommerce, together with its credentials: both
+   * rows or neither. It starts like a native store, pending_setup with no payout address and no caps, and its
+   * id doubles as `shop_domain` (the setup flow is keyed on that column); the store's address is `storeUrl`.
+   */
+  createWooCommerceMerchant(input: { id: string; name: string; storeUrl: string; consumerKeyEnc: string; consumerSecretEnc: string }): MerchantRecord {
+    if (!NATIVE_MERCHANT_ID.test(input.id)) throw new Error("A WooCommerce store id uses lowercase letters, digits and hyphens only (1 to 63 characters, no hyphen at either end).");
+    const name = input.name.trim();
+    if (!name) throw new Error("A WooCommerce store needs a name.");
+    this.transaction(() => {
+      // A Shopify store's id is the handle of its domain, so the id alone covers every kind of store.
+      if (this.getMerchant(input.id) || this.getMerchantByShop(input.id)) throw new Error(`A store with id ${input.id} is already registered.`);
+      const at = now();
+      this.db.prepare("INSERT INTO merchant (id, name, platform, shop_domain, stellar_recipient, status, configured_by) VALUES (?, ?, 'woocommerce', ?, '', 'pending_setup', 'owner')").run(input.id, name, input.id);
+      this.db.prepare("INSERT INTO woocommerce_store (merchant_id, store_url, consumer_key_enc, consumer_secret_enc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(input.id, input.storeUrl, input.consumerKeyEnc, input.consumerSecretEnc, at, at);
+    });
+    log("info", "merchant.registered", { merchantId: input.id, status: "pending_setup" });
+    return this.getMerchant(input.id)!;
+  }
+
+  /**
+   * Where a WooCommerce store is reached and its credentials, the key and secret encrypted (token-cipher.ts)
+   * and bound to the store's id; undefined for a store that has none.
+   */
+  getWooCommerceStore(merchantId: string): { merchantId: string; storeUrl: string; consumerKeyEnc: string; consumerSecretEnc: string; createdAt: string; updatedAt: string } | undefined {
+    const row = this.db.prepare("SELECT * FROM woocommerce_store WHERE merchant_id = ?").get(merchantId) as Record<string, unknown> | undefined;
+    return row ? { merchantId: String(row.merchant_id), storeUrl: String(row.store_url), consumerKeyEnc: String(row.consumer_key_enc), consumerSecretEnc: String(row.consumer_secret_enc), createdAt: String(row.created_at), updatedAt: String(row.updated_at) } : undefined;
+  }
+
+  /** Replaces the credentials of a WooCommerce store, keeping its address. Refuses a store on another platform. */
+  replaceWooCommerceCredentials(merchantId: string, sealed: { consumerKeyEnc: string; consumerSecretEnc: string }) {
+    const merchant = this.getMerchant(merchantId);
+    if (!merchant) throw new Error(`Merchant ${merchantId} is not registered.`);
+    if (merchant.platform !== "woocommerce") throw new Error(`Store ${merchantId} is on the ${merchant.platform} platform; only a WooCommerce store has WooCommerce credentials.`);
+    const changed = this.db.prepare("UPDATE woocommerce_store SET consumer_key_enc = ?, consumer_secret_enc = ?, updated_at = ? WHERE merchant_id = ?").run(sealed.consumerKeyEnc, sealed.consumerSecretEnc, now(), merchantId).changes === 1;
+    if (!changed) throw new Error(`Store ${merchantId} has no WooCommerce address on record; its credentials cannot be replaced.`);
+  }
+
   close() { this.db.close(); }
 
   private quoteFromRow(row: Record<string, unknown>): QuoteRecord {
@@ -1117,7 +1168,7 @@ export class SetarehDatabase {
   private merchantFromRow(row: Record<string, unknown>): MerchantRecord {
     const amount = (value: unknown) => (value === null || value === undefined ? null : Number(value));
     return {
-      id: String(row.id), name: String(row.name), platform: row.platform === "native" ? "native" : "shopify", shopDomain: String(row.shop_domain), shopifyCredentialsRef: String(row.shopify_credentials_ref), stellarRecipient: String(row.stellar_recipient),
+      id: String(row.id), name: String(row.name), platform: row.platform === "native" ? "native" : row.platform === "woocommerce" ? "woocommerce" : "shopify", shopDomain: String(row.shop_domain), shopifyCredentialsRef: String(row.shopify_credentials_ref), stellarRecipient: String(row.stellar_recipient),
       network: String(row.network), maxOrderUsdc: amount(row.max_order_usdc), maxDayUsdc: amount(row.max_day_usdc), status: row.status as MerchantStatus,
       configuredBy: row.configured_by === "owner" ? "owner" : "env", nameSetByOperator: Number(row.name_set_by_operator ?? 0) === 1, activatedAt: row.activated_at === null || row.activated_at === undefined ? null : String(row.activated_at),
     };

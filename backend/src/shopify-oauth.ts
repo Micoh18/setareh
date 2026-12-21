@@ -1,7 +1,8 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { MerchantRecord, SetarehDatabase, ShopifyInstallationRecord } from "./db.js";
 import { ClientCredentialsTokenProvider, ShopifyClient, shopifyEnvironment, type ShopifyAccessTokenProvider } from "./shopify.js";
 import { errorMessage, log } from "./log.js";
+import { TokenCipher } from "./token-cipher.js";
 
 /** Admin API scopes Setareh needs on every installed store. */
 export const SHOPIFY_REQUIRED_SCOPES = ["read_products", "read_inventory", "write_draft_orders", "read_orders", "write_orders"] as const;
@@ -60,34 +61,8 @@ export function verifyWebhookHmac(rawBody: Buffer, header: string | undefined, c
   return safeEqual(expected, header);
 }
 
-/** AES-256-GCM for Shopify tokens at rest. The shop domain is bound as associated data, so a token row cannot be replayed for another shop. */
-export class TokenCipher {
-  private readonly key: Buffer;
-
-  constructor(base64Key: string) {
-    const key = Buffer.from(base64Key, "base64");
-    if (key.length !== 32) throw new Error("SETAREH_TOKEN_ENCRYPTION_KEY must be 32 random bytes encoded as base64.");
-    this.key = key;
-  }
-
-  encrypt(plaintext: string, shop: string) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    cipher.setAAD(Buffer.from(shop, "utf8"));
-    const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-    return `v1:${Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64url")}`;
-  }
-
-  decrypt(sealed: string, shop: string) {
-    if (!sealed.startsWith("v1:")) throw new Error("Unsupported Shopify token encoding.");
-    const raw = Buffer.from(sealed.slice(3), "base64url");
-    if (raw.length < 29) throw new Error("Corrupted Shopify token.");
-    const decipher = createDecipheriv("aes-256-gcm", this.key, raw.subarray(0, 12));
-    decipher.setAAD(Buffer.from(shop, "utf8"));
-    decipher.setAuthTag(raw.subarray(12, 28));
-    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
-  }
-}
+/** Shopify tokens are encrypted at rest with the instance's cipher, each bound to its shop domain (token-cipher.ts). */
+export { TokenCipher };
 
 type TokenResponse = { access_token?: string; scope?: string; expires_in?: number; refresh_token?: string; refresh_token_expires_in?: number; error?: string; error_description?: string };
 type TokenSet = { accessToken: string; scope: string; accessTokenExpiresAt: string | null; refreshToken: string | null; refreshTokenExpiresAt: string | null };

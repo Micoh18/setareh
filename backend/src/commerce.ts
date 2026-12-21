@@ -138,7 +138,8 @@ export class CommerceService {
   /** The Shopify client of a store, for operations that only exist there (scopes, webhooks, draft status). */
   shopifyFor(merchantId: string): ShopifyClient {
     const platform = this.platformFor(merchantId);
-    if (platform.kind === "native") throw new Error(`Store ${merchantId} is not on Shopify.`);
+    // Anything but Shopify is refused, by what the client says it is: a native or WooCommerce client cast to ShopifyClient would fail far from here.
+    if (platform.kind !== "shopify") throw new Error(`Store ${merchantId} is not on Shopify.`);
     return platform as ShopifyClient;
   }
 

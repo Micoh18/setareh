@@ -170,9 +170,10 @@ export function setupMessagePage(title: string, message: string) {
  * token itself matched a row: whoever holds it got it from that store's own consent in Shopify. A link
  * Setareh does not know gets the same generic page whether or not it ever existed.
  */
-export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidShop: (shop: string) => boolean, platform: "shopify" | "native" = "shopify") {
+export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidShop: (shop: string) => boolean, platform: MerchantRecord["platform"] = "shopify") {
   const lifetime = describeDuration(SETUP_TOKEN_TTL_MS);
-  if (platform === "native") {
+  // A WooCommerce store gets its link from the operator, as a native one does, and reads the same words.
+  if (platform !== "shopify") {
     // A native store's owner cannot issue a link alone, and the page offers no shortcut to one: it names nobody.
     const nativeLead = lookup?.state === "used"
       ? "Este enlace de configuración ya se usó: la configuración de la tienda quedó guardada y el enlace no sirve una segunda vez."
@@ -196,7 +197,8 @@ export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidS
 
 export function setupFormPage(input: { token: string; merchant: MerchantRecord; expiresAt: string; values?: Partial<Record<keyof SetupForm, string>>; errors?: SetupFormErrors; path?: SetupPath }) {
   const { merchant, errors = {} } = input;
-  const native = merchant.platform === "native";
+  // Only a Shopify store came here through Shopify; a WooCommerce store's link was issued by the operator, like a native one's.
+  const native = merchant.platform !== "shopify";
   // What the page says about where the link came from and how to get another; everything else is the same form.
   const words = native
     ? {

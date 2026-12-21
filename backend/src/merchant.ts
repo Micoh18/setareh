@@ -1,12 +1,16 @@
 import dotenv from "dotenv";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { loadConfig } from "./config.js";
 import { log } from "./log.js";
 import { SetarehDatabase } from "./db.js";
 import { operatorName, switchMerchantNetwork } from "./merchant-network.js";
 import { effectiveCaps, networkOpen } from "./networks.js";
 import { SETUP_PATH, SETUP_TOKEN_TTL_MS, createSetupLink, validateStoreName } from "./merchant-setup.js";
+import { tokenCipherFromEnvironment } from "./token-cipher.js";
+import { parseWooCommerceCredentials, readWooCommerceCredentialsFile, registerWooCommerceStore, replaceWooCommerceCredentials, type WooCommerceCredentials } from "./woocommerce-store.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
 
@@ -22,27 +26,66 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  *                                                the name agents see; same rules as the setup page's name field
  *   npm run merchant -- create-native <id> --name "<name>"
  *                                                a store with no outside platform; its catalog comes from `npm run catalog`
+ *   npm run merchant -- create-woocommerce <id> --name "<name>" --url https://<store> [--credentials-file <path>] [--skip-check]
+ *                                                a store whose catalog and orders stay in its own WooCommerce
+ *   npm run merchant -- woocommerce-credentials <merchantId> [--credentials-file <path>] [--skip-check]
+ *                                                replaces the REST API key of a WooCommerce store; its address stays
  *   npm run merchant -- setup-link <merchantId>
- *                                                native stores only: prints the single-use link to the store's setup page
+ *                                                native and WooCommerce stores: prints the single-use link to the store's setup page
  * The payout address is deliberately not settable here: it is the store's own, entered on its setup page.
  * That holds for a native store too: `create-native` leaves it pending_setup, with no address and no caps,
  * and `setup-link` only prints the link to the page where its owner types them. The operator sends that link
  * to the owner and to nobody else: holding it is what proves ownership of a native store (a Shopify store
  * proves it by approving the app, and gets its link from that). The link is shown once, here, and never logged.
  *
+ * A WooCommerce store is registered with the REST API key its owner generated (WooCommerce > Settings >
+ * Advanced > REST API, Read/Write). The consumer key and the consumer secret are read from standard input,
+ * the key on the first line and the secret on the second, or from the file named by --credentials-file with
+ * the same two lines: never from the command line, where the shell history and the process list would keep
+ * them. They are stored encrypted (SETAREH_TOKEN_ENCRYPTION_KEY) and never printed. Before anything is saved
+ * the store is asked whether the key works and whether it sells in CLP; --skip-check leaves that for
+ * `npm run doctor -- --verify`. Like a native store it starts pending_setup and gets its link from `setup-link`.
+ *
  * A renamed store keeps its new name: for the store defined by the environment, SETAREH_MERCHANT_NAME
  * stops applying to it (the start log warns when the two differ). A store owner who goes through the
  * setup page again can still change it, since the form starts from the current name.
  */
-const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
+const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | create-woocommerce <id> --name "<name>" --url https://<store> [--credentials-file <path>] [--skip-check] (consumer key and secret on standard input, one per line) | woocommerce-credentials <merchantId> [--credentials-file <path>] [--skip-check] | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
 
 const [command, ...rest] = process.argv.slice(2);
-const positional = rest.filter((value, index) => !value.startsWith("--") && !rest[index - 1]?.startsWith("--"));
+/** Options that stand alone: what follows one of them is not its value. */
+const FLAGS = new Set(["--skip-check"]);
+const positional = rest.filter((value, index) => !value.startsWith("--") && !(rest[index - 1]?.startsWith("--") && !FLAGS.has(rest[index - 1])));
 const target = positional[0];
 const option = (name: string) => { const index = rest.indexOf(`--${name}`); return index >= 0 ? rest[index + 1] : undefined; };
 const amount = (name: string) => { const index = rest.indexOf(`--${name}`); const value = index >= 0 ? Number(rest[index + 1]) : Number.NaN; return Number.isFinite(value) && value > 0 ? value : undefined; };
 /** Enough of the address to recognize it, never the whole of it in a terminal that may be recorded. */
 const shortAddress = (address: string) => (address ? `${address.slice(0, 4)}…${address.slice(-4)}` : null);
+
+/**
+ * The consumer key and secret of a WooCommerce store, from the named file or from standard input. At a
+ * terminal each is asked for with the typing hidden; piped, the two lines are read as they come.
+ */
+async function wooCommerceCredentials(): Promise<WooCommerceCredentials> {
+  // Checked before anything is read: a key pasted after the command would otherwise sit in the shell history unnoticed.
+  if (rest.some((value) => /^c[ks]_[0-9a-f]{16,}$/i.test(value))) throw new Error("The consumer key and secret are never passed on the command line. Pipe them on standard input, one per line, or use --credentials-file <path>.");
+  const file = option("credentials-file");
+  if (rest.includes("--credentials-file")) {
+    if (!file || file.startsWith("--")) throw new Error(USAGE);
+    return readWooCommerceCredentialsFile(file);
+  }
+  if (!process.stdin.isTTY) {
+    let text = "";
+    process.stdin.setEncoding("utf8");
+    for await (const chunk of process.stdin) text += chunk;
+    return parseWooCommerceCredentials(text);
+  }
+  const hidden = createInterface({ input: process.stdin, output: new Writable({ write: (_chunk, _encoding, done) => done() }), terminal: true });
+  const ask = (label: string) => new Promise<string>((answer) => { process.stderr.write(`${label} (hidden): `); hidden.question("", (line) => { process.stderr.write("\n"); answer(line); }); });
+  try {
+    return parseWooCommerceCredentials(`${await ask("Consumer key")}\n${await ask("Consumer secret")}`);
+  } finally { hidden.close(); }
+}
 
 const config = loadConfig();
 const database = new SetarehDatabase(config.databasePath);
@@ -57,6 +100,8 @@ try {
       // On pubnet the hard caps apply on top of the store's own.
       ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}),
       activeAgentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length,
+      // For a WooCommerce store `shopDomain` is its id; where it really is, is this. Never its key.
+      ...(merchant.platform === "woocommerce" ? { platform: merchant.platform, storeUrl: database.getWooCommerceStore(merchant.id)?.storeUrl ?? null } : {}),
     };
   };
   if (command === "list") {
@@ -101,12 +146,30 @@ try {
     if (!checked.ok) throw new Error(`Invalid name: 2 to 80 characters; letters, digits, spaces and simple punctuation (. , ' & - ( ) ! ?).`);
     const created = database.createNativeMerchant({ id: target, name: checked.name });
     process.stdout.write(`${JSON.stringify({ created: true, platform: created.platform, ...describe(created.id), note: "The store cannot sell yet: it has no payout address and no caps, and those are entered by the store, not by this command. Its catalog is loaded with: npm run catalog -- import <id> --file <path.csv>" }, null, 2)}\n`);
+  } else if (command === "create-woocommerce") {
+    const name = option("name");
+    const url = option("url");
+    if (!target || name === undefined || name.startsWith("--") || url === undefined || url.startsWith("--")) throw new Error(USAGE);
+    const checked = validateStoreName(name);
+    if (!checked.ok) throw new Error(`Invalid name: 2 to 80 characters; letters, digits, spaces and simple punctuation (. , ' & - ( ) ! ?).`);
+    const skipCheck = rest.includes("--skip-check");
+    const registered = await registerWooCommerceStore(database, tokenCipherFromEnvironment(), { id: target, name: checked.name, storeUrl: url, credentials: await wooCommerceCredentials(), skipCheck });
+    const note = `The store cannot sell yet: it has no payout address and no caps, and those are entered by the store, not by this command. Issue its link with: npm run merchant -- setup-link ${registered.merchant.id}`;
+    process.stdout.write(`${JSON.stringify({ created: true, ...describe(registered.merchant.id), storeChecked: registered.checked ?? "skipped (--skip-check): run npm run doctor -- --verify once the store is active", credentials: "stored encrypted", note }, null, 2)}\n`);
+  } else if (command === "woocommerce-credentials") {
+    if (!target) throw new Error(USAGE);
+    describe(target);
+    const skipCheck = rest.includes("--skip-check");
+    const replaced = await replaceWooCommerceCredentials(database, tokenCipherFromEnvironment(), { id: target, credentials: await wooCommerceCredentials(), skipCheck });
+    log("warn", "merchant.woocommerce_credentials_replaced", { merchantId: replaced.merchant.id, operator: operatorName() });
+    process.stdout.write(`${JSON.stringify({ updated: true, ...describe(replaced.merchant.id), storeChecked: replaced.checked ?? "skipped (--skip-check)", credentials: "stored encrypted", note: "A running service uses the new key from its next call to this store; no restart is needed." }, null, 2)}\n`);
   } else if (command === "setup-link") {
     if (!target) throw new Error(USAGE);
     const merchant = database.getMerchant(target);
     if (!merchant) throw new Error(`Merchant ${target} is not registered. Run: npm run merchant -- list`);
     // A Shopify store's link comes from its owner's consent in Shopify; one issued here would skip that proof.
-    if (merchant.platform !== "native") throw new Error(`Store ${merchant.id} is on Shopify: its setup link is issued when its owner approves the app there (/shopify/install?shop=${merchant.shopDomain}), never by this command.`);
+    // A WooCommerce store has no such consent to give: like a native one, its owner is whoever the operator hands the link to.
+    if (merchant.platform === "shopify") throw new Error(`Store ${merchant.id} is on Shopify: its setup link is issued when its owner approves the app there (/shopify/install?shop=${merchant.shopDomain}), never by this command.`);
     const issuedAt = Date.now();
     const path = createSetupLink(database, merchant.shopDomain, issuedAt, SETUP_PATH);
     log("warn", "merchant.setup_link_issued", { merchantId: merchant.id, status: merchant.status, operator: operatorName() });

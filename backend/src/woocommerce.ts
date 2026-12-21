@@ -1,6 +1,6 @@
 import { errorMessage, log } from "./log.js";
 import { quoteNote, quoteTags } from "./shopify.js";
-import type { PaymentEvidence, StoreAddress, StoreDraft, StoreLineItem, StoreOrderRef, StorePlatform, StoreVariant } from "./store-platform.js";
+import { WOO_PRODUCT_PREFIX, WOO_VARIATION_PREFIX, type PaymentEvidence, type StoreAddress, type StoreDraft, type StoreLineItem, type StoreOrderRef, type StorePlatform, type StoreVariant } from "./store-platform.js";
 
 /**
  * A store that keeps its catalog, stock and orders in WooCommerce, reached through the WooCommerce REST API
@@ -27,10 +27,11 @@ import type { PaymentEvidence, StoreAddress, StoreDraft, StoreLineItem, StoreOrd
  * is a store setting; the amount a quote charges is always the total WooCommerce computes for the order.
  */
 
-/** Variant ids the API exposes for this platform. A variation needs its product's id to be read, so both travel in it. */
-export const WOO_VARIATION_PREFIX = "gid://woocommerce/Variation/";
-/** A simple product has no variations: the product itself is the one thing that can be bought. */
-export const WOO_PRODUCT_PREFIX = "gid://woocommerce/Product/";
+/**
+ * Variant ids the API exposes for this platform: `gid://woocommerce/Variation/<productId>/<variationId>` and
+ * `gid://woocommerce/Product/<productId>`. The prefixes are defined with the other platforms' (store-platform.ts).
+ */
+export { WOO_PRODUCT_PREFIX, WOO_VARIATION_PREFIX };
 export const WOO_ORDER_PREFIX = "gid://woocommerce/Order/";
 
 const VARIATION_ID = /^gid:\/\/woocommerce\/Variation\/([1-9]\d{0,14})\/([1-9]\d{0,14})$/;
@@ -356,6 +357,20 @@ export class WooCommerceClient implements StorePlatform {
       retries: 1,
     });
     if (!Number.isSafeInteger(order?.id)) throw new Error("WooCommerce did not return an order after attaching payment evidence.");
+  }
+
+  /**
+   * What registration and `doctor --verify` ask of a store before trusting it: the key is accepted, the store
+   * answers as WooCommerce does, and it sells in CLP. Two reads, nothing written; the currency is read from
+   * the store every time, never from this client's memory of it. `sampleProducts` is 0 for a store with
+   * nothing published. A key with Read permission only passes: nothing here writes.
+   */
+  async checkStore(): Promise<{ currency: string; sampleProducts: number }> {
+    this.currencyCheckedAt = 0;
+    await this.assertStoreCurrency();
+    const products = await this.call<WooProduct[]>("SampleProducts", "GET", "/products", { query: { status: "publish", per_page: 1 }, retries: 2 });
+    if (!Array.isArray(products)) throw new WooCommerceApiError(200, "not_a_list", "The WooCommerce store did not answer the product list as WooCommerce does. Verify the store address.");
+    return { currency: WOO_STORE_CURRENCY, sampleProducts: products.length };
   }
 
   /** Setareh only pays or deletes the orders it created: an id that points at any other order of the store is refused. */

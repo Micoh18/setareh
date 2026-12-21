@@ -14,11 +14,12 @@ import { result, traced } from "./mcp-tools.js";
  */
 
 /**
- * The variant ids the service accepts: a Shopify store's and a native store's (store-platform.ts, `isVariantId`).
+ * The variant ids the service accepts: a Shopify store's, a native store's and a WooCommerce store's (a
+ * variation, or a simple product), as in store-platform.ts (`isVariantId`).
  * Repeated here instead of imported: this file ships in the buyer package, whose build refuses any module
  * of the service. A test keeps the two lists equal.
  */
-export const VARIANT_ID_PREFIXES = ["gid://shopify/ProductVariant/", "gid://setareh/Variant/"];
+export const VARIANT_ID_PREFIXES = ["gid://shopify/ProductVariant/", "gid://setareh/Variant/", "gid://woocommerce/Variation/", "gid://woocommerce/Product/"];
 const variantIdSchema = z.string().refine((value) => VARIANT_ID_PREFIXES.some((prefix) => value.startsWith(prefix)), "variantId must be a variant id as returned by search_catalog.");
 const addressSchema = z.object({ address1: z.string().min(3), address2: z.string().optional(), city: z.string().min(2), province: z.string().optional(), country: z.string().min(2), zip: z.string().min(3), firstName: z.string().min(1), lastName: z.string().min(1), phone: z.string().optional() });
 const itemSchema = z.object({ variantId: variantIdSchema, quantity: z.number().int().min(1).max(20) });

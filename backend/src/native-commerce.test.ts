@@ -15,7 +15,7 @@ import { liveFxDouble } from "./fx-double.test-support.js";
 import { createHttpApp } from "./http.js";
 import { captureLogs } from "./log.js";
 import { createNativeDirectory } from "./native-store.js";
-import { NATIVE_VARIANT_PREFIX, SHOPIFY_VARIANT_PREFIX, composeDirectories, isVariantId } from "./store-platform.js";
+import { NATIVE_VARIANT_PREFIX, SHOPIFY_VARIANT_PREFIX, VARIANT_ID_PREFIXES as SERVICE_VARIANT_ID_PREFIXES, composeDirectories, isVariantId } from "./store-platform.js";
 
 /**
  * A purchase in a store that has no outside platform, through the same service and HTTP routes a Shopify
@@ -183,7 +183,8 @@ test("the stock sold between a quote and its payment sends the paid quote to rev
 test("the public schemas accept the variant ids of both platforms and nothing else", async () => {
   const run = await harness();
   try {
-    assert.deepEqual(VARIANT_ID_PREFIXES, [SHOPIFY_VARIANT_PREFIX, NATIVE_VARIANT_PREFIX], "the buyer package's copy matches the service");
+    assert.deepEqual(VARIANT_ID_PREFIXES, [...SERVICE_VARIANT_ID_PREFIXES], "the buyer package's copy matches the service");
+    assert.deepEqual(VARIANT_ID_PREFIXES.slice(0, 2), [SHOPIFY_VARIANT_PREFIX, NATIVE_VARIANT_PREFIX]);
     assert.ok(isVariantId(`${SHOPIFY_VARIANT_PREFIX}1`) && isVariantId(`${NATIVE_VARIANT_PREFIX}x`));
     const foreign = await run.quote("gid://other/Variant/1", 1);
     assert.equal(foreign.status, 400);

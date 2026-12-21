@@ -58,11 +58,11 @@ async function main() {
     for (const merchant of database.listMerchants()) {
       // One line per store: who it is, whether it can sell, and what was actually verified. Never the payout address itself.
       const caps = effectiveCaps(merchant);
-      const entry: Record<string, unknown> = { merchant: merchant.id, name: merchant.name, ...(merchant.platform === "native" ? { platform: merchant.platform } : {}), shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open, configuredBy: merchant.configuredBy, maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc, ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}), agentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length };
+      const entry: Record<string, unknown> = { merchant: merchant.id, name: merchant.name, ...(merchant.platform !== "shopify" ? { platform: merchant.platform } : {}), shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open, configuredBy: merchant.configuredBy, maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc, ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}), agentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length };
       if (merchant.status === "active") {
         try {
           networksInUse.add(asNetwork(merchant.network));
-          // Each store is checked on the platform it is on: Shopify's scopes, or what a native store holds.
+          // Each store is checked on the platform it is on: Shopify's scopes, what a native store holds, or what a WooCommerce store answers.
           const checked = await verifyStore({ merchant, config, db: database, stores: runtime.stores, checkRecipient });
           entry.verified = checked.verified;
           checked.warnings.forEach(warn);

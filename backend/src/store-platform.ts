@@ -34,14 +34,23 @@ export interface StorePlatform {
 /** How the service reaches the platform of each registered store. */
 export type StoreDirectory = { clientFor(merchant: MerchantRecord): StorePlatform };
 
-/** Variant ids the public API accepts: Shopify's and Setareh's own. */
+/**
+ * Variant ids the public API accepts: Shopify's, Setareh's own and WooCommerce's. The prefixes live here and
+ * not with each platform because the database and the public schemas read them, and neither may import a platform.
+ */
 export const NATIVE_VARIANT_PREFIX = "gid://setareh/Variant/";
 export const SHOPIFY_VARIANT_PREFIX = "gid://shopify/ProductVariant/";
-export function isVariantId(value: string) { return value.startsWith(SHOPIFY_VARIANT_PREFIX) || value.startsWith(NATIVE_VARIANT_PREFIX); }
+/** A WooCommerce variation needs its product's id to be read, so both travel in the id (woocommerce.ts). */
+export const WOO_VARIATION_PREFIX = "gid://woocommerce/Variation/";
+/** A simple WooCommerce product has no variations: the product itself is the one thing that can be bought. */
+export const WOO_PRODUCT_PREFIX = "gid://woocommerce/Product/";
+/** In the order agent-mcp.ts repeats them (a test keeps the two lists equal). */
+export const VARIANT_ID_PREFIXES = [SHOPIFY_VARIANT_PREFIX, NATIVE_VARIANT_PREFIX, WOO_VARIATION_PREFIX, WOO_PRODUCT_PREFIX] as const;
+export function isVariantId(value: string) { return VARIANT_ID_PREFIXES.some((prefix) => value.startsWith(prefix)); }
 
 /**
  * One directory over several platforms: each store is served by the platform recorded on it. `native` is
- * optional so a deployment that only has Shopify stores does not need it.
+ * optional so a deployment that only has Shopify stores does not need it, and so is `woocommerce`.
  */
 export function composeDirectories(byKind: Partial<Record<StorePlatformKind, StoreDirectory>>): StoreDirectory {
   return {

@@ -44,6 +44,8 @@ const SCRUBBERS: Array<[RegExp, string]> = [
   [/\bS[A-Z2-7]{55}\b/g, "[stellar-secret]"],
   [/\bshp(?:at|rt|ca|pa|ss)_[A-Za-z0-9]+/g, "[shopify-token]"],
   [/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "[credential]"],
+  // WooCommerce REST API consumer keys and secrets, as WooCommerce generates them.
+  [/\bc[ks]_[0-9a-f]{40}\b/gi, "[woocommerce-key]"],
   // Agent keys: the prefix may be logged on its own, the full key never.
   [/\bsak_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}/g, "[agent-key]"],
   // Signed payments, XDR envelopes and other long encoded blobs.
