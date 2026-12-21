@@ -179,6 +179,10 @@ Ninguna tienda puede estar en pubnet sin estas variables. Ver
 | `X402_PUBNET_FACILITATOR_URL` | Sí | Facilitador que anuncie `exact` en `stellar:pubnet`. Sin valor por defecto: el de `x402.org` sólo anuncia testnet. |
 | `X402_PUBNET_FACILITATOR_API_KEY` | Si el facilitador la exige | Se envía como `Authorization: Bearer` en `verify`, `settle` y `supported`. Es un secreto: va en el gestor del proveedor. |
 | `SETAREH_OPERATOR` | No | Nombre que queda en el log de quien cambió la red de una tienda; por defecto, el usuario del sistema. |
+| `SETAREH_PANEL_IDLE_MINUTES` | No | Minutos sin uso tras los que termina una sesión del [panel](/comercios/panel/). Por defecto `720`. |
+| `SETAREH_PANEL_SESSION_HOURS` | No | Duración máxima de una sesión del panel, se use o no. Por defecto `168`. |
+| `SETAREH_PANEL_STALE_CATALOG_DAYS` | No | Días sin actualizar el catálogo tras los que el panel muestra un aviso. Por defecto `14`. |
+| `SETAREH_PANEL_LOGIN_ATTEMPTS_PER_HOUR` | No | Aperturas de enlaces de entrada al panel permitidas por dirección IP y hora. Por defecto `20`. |
 
 En pubnet se aplica el menor entre el tope de la tienda y el tope duro de
 **5 USDC por orden y 20 USDC por día**, fijado en el código.
