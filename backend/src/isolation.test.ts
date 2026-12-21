@@ -330,7 +330,9 @@ test("agent keys are stored as hashes and never written to the log", async () =>
     const raw = new DatabaseSync(run.dbPath);
     const stored = JSON.stringify(raw.prepare("SELECT * FROM agent_key").all());
     raw.close();
-    const secret = run.keyA.split("_")[2];
+    // The secret is base64url and may itself contain "_": take everything after the prefix, not the third piece.
+    const secret = run.keyA.split("_").slice(2).join("_");
+    assert.equal(secret.length, 43);
     assert.ok(!stored.includes(secret), "the database holds no usable key");
     assert.ok(!lines.join("\n").includes(secret), "no log line carries the key");
     const request = lines.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line.event === "http.request" && line.httpStatus === 201);
