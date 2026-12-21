@@ -20,13 +20,16 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  *   npm run merchant -- network <merchantId> testnet                        kill-switch: at once, no confirmation
  *   npm run merchant -- rename <merchantId> --name "<name>"
  *                                                the name agents see; same rules as the setup page's name field
+ *   npm run merchant -- create-native <id> --name "<name>"
+ *                                                a store with no outside platform; its catalog comes from `npm run catalog`
  * The payout address is deliberately not settable here: it is the store's own, entered on its setup page.
+ * That holds for a native store too: `create-native` leaves it pending_setup, with no address and no caps.
  *
  * A renamed store keeps its new name: for the store defined by the environment, SETAREH_MERCHANT_NAME
  * stops applying to it (the start log warns when the two differ). A store owner who goes through the
  * setup page again can still change it, since the form starts from the current name.
  */
-const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
+const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId>';
 
 const [command, ...rest] = process.argv.slice(2);
 const positional = rest.filter((value, index) => !value.startsWith("--") && !rest[index - 1]?.startsWith("--"));
@@ -86,6 +89,13 @@ try {
       ? "Defined by this instance's environment: this name now wins over SETAREH_MERCHANT_NAME on every start. Update that variable too to keep them consistent."
       : "Configured by the store owner: the name stays until the owner saves the setup page again.";
     process.stdout.write(`${JSON.stringify({ updated: true, previousName: before.name, ...describe(target), note }, null, 2)}\n`);
+  } else if (command === "create-native") {
+    const name = option("name");
+    if (!target || name === undefined || name.startsWith("--")) throw new Error(USAGE);
+    const checked = validateStoreName(name);
+    if (!checked.ok) throw new Error(`Invalid name: 2 to 80 characters; letters, digits, spaces and simple punctuation (. , ' & - ( ) ! ?).`);
+    const created = database.createNativeMerchant({ id: target, name: checked.name });
+    process.stdout.write(`${JSON.stringify({ created: true, platform: created.platform, ...describe(created.id), note: "The store cannot sell yet: it has no payout address and no caps, and those are entered by the store, not by this command. Its catalog is loaded with: npm run catalog -- import <id> --file <path.csv>" }, null, 2)}\n`);
   } else {
     throw new Error(USAGE);
   }

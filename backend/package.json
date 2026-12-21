@@ -24,6 +24,7 @@
     "purge": "node ./node_modules/tsx/dist/cli.mjs src/purge.ts",
     "agent-key": "node ./node_modules/tsx/dist/cli.mjs src/agent-key.ts",
     "merchant": "node ./node_modules/tsx/dist/cli.mjs src/merchant.ts",
+    "catalog": "node ./node_modules/tsx/dist/cli.mjs src/catalog.ts",
     "webhooks:ensure": "node ./node_modules/tsx/dist/cli.mjs src/webhooks-ensure.ts"
   },
   "dependencies": {

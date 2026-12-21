@@ -13,10 +13,13 @@ import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missing
 import { DEFAULT_QUOTE_RATE_LIMITS, SlidingWindowLimiter, clientKey, type QuoteRateLimits } from "./rate-limit.js";
 import { SHOPIFY_CALLBACK_PATH, SHOPIFY_INSTALL_PATH, SHOPIFY_UNINSTALLED_WEBHOOK_PATH, ShopifyOAuth, ShopifyOAuthError, isValidShopDomain, verifyQueryHmac, verifyWebhookHmac } from "./shopify-oauth.js";
 import { lastProtocolCheck } from "./stellar-preflight.js";
+import { isVariantId } from "./store-platform.js";
 
+/** A variant of any platform a store can be on: Shopify's ids and Setareh's own. */
+const variantIdSchema = z.string().refine(isVariantId, "variantId must be a variant id as returned by the catalog search.");
 const addressSchema = z.object({ address1: z.string().min(3), address2: z.string().optional(), city: z.string().min(2), province: z.string().optional(), country: z.string().min(2), zip: z.string().min(3), firstName: z.string().min(1), lastName: z.string().min(1), phone: z.string().optional() });
 // merchantId is optional: with an agent key the store comes from the key, and naming another one is refused.
-const quoteSchema = z.object({ merchantId: z.string().min(1).optional(), items: z.array(z.object({ variantId: z.string().startsWith("gid://shopify/ProductVariant/"), quantity: z.number().int().min(1).max(20) })).min(1).max(10), email: z.string().email(), shippingAddress: addressSchema, userConfirmed: z.literal(true) });
+const quoteSchema = z.object({ merchantId: z.string().min(1).optional(), items: z.array(z.object({ variantId: variantIdSchema, quantity: z.number().int().min(1).max(20) })).min(1).max(10), email: z.string().email(), shippingAddress: addressSchema, userConfirmed: z.literal(true) });
 
 function quoteIdFromPath(path: string) {
   const match = /^\/v1\/quotes\/([^/]+)\/pay-and-place$/.exec(path);

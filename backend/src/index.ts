@@ -7,9 +7,11 @@ import { loadConfig } from "./config.js";
 import { SetarehDatabase } from "./db.js";
 import { createHttpApp } from "./http.js";
 import { createMcpServer } from "./mcp.js";
+import { createNativeDirectory } from "./native-store.js";
 import { resolveTransport } from "./runtime.js";
 import { createShopifyRuntime } from "./shopify-oauth.js";
 import { startSettlementWorker } from "./settlement-worker.js";
+import { composeDirectories } from "./store-platform.js";
 import { PROTOCOL_CHECK_INTERVAL_MS, checkProtocol } from "./stellar-preflight.js";
 import { log } from "./log.js";
 
@@ -18,7 +20,10 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
 const config = loadConfig();
 const database = new SetarehDatabase(config.databasePath);
 const shopify = createShopifyRuntime(database, config.baseUrl);
-const commerce = new CommerceService(config, database, shopify.directory);
+// Each store is served by the platform recorded on it. The environment store is still Shopify's, and the
+// service registers it at start-up exactly as before.
+const stores = { ...composeDirectories({ shopify: shopify.directory, native: createNativeDirectory(database) }), environmentStore: shopify.directory.environmentStore };
+const commerce = new CommerceService(config, database, stores);
 const server = createMcpServer(commerce, config);
 const transport = resolveTransport(process.env.SETAREH_TRANSPORT, config.port);
 

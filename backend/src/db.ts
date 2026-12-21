@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { currentCorrelationId, log } from "./log.js";
+import { NATIVE_VARIANT_PREFIX } from "./store-platform.js";
 
 export type QuoteStatus = "quoted" | "payment_required" | "payment_submitted" | "payment_settled" | "creating_shopify_order" | "created" | "expired" | "out_of_stock" | "payment_failed" | "payment_unknown" | "shopify_failed" | "manual_review";
 
@@ -94,6 +95,34 @@ export type MerchantRecord = {
   activatedAt: string | null;
 };
 
+/** Ids a native store may take: they double as its `shop_domain`, so they can never look like a domain. */
+const NATIVE_MERCHANT_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export type NativeCatalogStatus = "active" | "draft" | "archived";
+export type NativeInventoryPolicy = "DENY" | "CONTINUE";
+
+/** One sellable row of a native store's catalog. Prices are whole Chilean pesos, tax included. */
+export type NativeVariantRecord = {
+  id: string; merchantId: string; productId: string; productTitle: string; productHandle: string; sku: string; title: string; priceClp: number;
+  /** Units on hand; null means the store does not track stock for this variant. */
+  stock: number | null;
+  policy: NativeInventoryPolicy; status: NativeCatalogStatus; imageUrl: string | null;
+};
+
+/** What an import writes for one SKU; the variant is found by (store, sku), so its id survives re-imports. */
+export type NativeCatalogRow = { sku: string; product: string; variant: string; priceClp: number; stock: number | null; policy: NativeInventoryPolicy; imageUrl: string | null; status: NativeCatalogStatus };
+
+/** An item as it was when the draft was created: a later change of price or title never reaches it. */
+export type NativeDraftItem = { variantId: string; sku: string; title: string; quantity: number; unitPriceClp: number };
+
+/** A native store's draft and, once paid, the order it became (same row: a draft becomes at most one order). */
+export type NativeDraftRecord = {
+  id: string; merchantId: string; number: number; quoteId: string; status: "open" | "completed"; test: boolean; note: string;
+  email: string; shippingAddressJson: string; shippingTitle: string | null; shippingClp: number; totalClp: number; createdAt: string;
+  items: NativeDraftItem[];
+  order: { id: string; number: number; completedAt: string; paymentEvidenceJson: string | null } | null;
+};
+
 /**
  * `expiresAt` null means the key does not expire. No key is issued without an expiry, and the keys that
  * existed before expiry did were given one when the database was migrated (review, P12).
@@ -124,6 +153,22 @@ export function merchantIdFromShop(shopDomain: string) {
 }
 
 function now() { return new Date().toISOString(); }
+
+const NATIVE_PRODUCT_PREFIX = "gid://setareh/Product/";
+
+const NATIVE_VARIANT_SELECT = "SELECT v.*, p.title AS product_title, p.handle AS product_handle FROM native_variant v JOIN native_product p ON p.id = v.product_id";
+
+/** A URL-safe handle from a product title, as Shopify derives one: "Gato Mágico (azul)" becomes "gato-magico-azul". */
+function handleFrom(title: string) {
+  return title.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "producto";
+}
+
+function nativeVariantFromRow(row: Record<string, unknown>): NativeVariantRecord {
+  return {
+    id: String(row.id), merchantId: String(row.merchant_id), productId: String(row.product_id), productTitle: String(row.product_title), productHandle: String(row.product_handle), sku: String(row.sku), title: String(row.title), priceClp: Number(row.price_clp),
+    stock: row.stock === null || row.stock === undefined ? null : Number(row.stock), policy: row.policy === "CONTINUE" ? "CONTINUE" : "DENY", status: row.status === "active" ? "active" : row.status === "archived" ? "archived" : "draft", imageUrl: row.image_url === null || row.image_url === undefined ? null : String(row.image_url),
+  };
+}
 
 export class SetarehDatabase {
   private readonly db: DatabaseSync;
@@ -195,6 +240,43 @@ export class SetarehDatabase {
         bucket TEXT NOT NULL, at INTEGER NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS rate_hit_bucket ON rate_hit (bucket, at);
+      CREATE TABLE IF NOT EXISTS native_product (
+        id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL, title TEXT NOT NULL, handle TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE (merchant_id, title),
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS native_variant (
+        id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL, product_id TEXT NOT NULL, sku TEXT NOT NULL, title TEXT NOT NULL,
+        price_clp INTEGER NOT NULL CHECK (price_clp > 0), stock INTEGER,
+        policy TEXT NOT NULL DEFAULT 'DENY' CHECK (policy IN ('DENY', 'CONTINUE')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'draft', 'archived')),
+        image_url TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE (merchant_id, sku),
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id),
+        FOREIGN KEY (product_id) REFERENCES native_product(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS native_draft (
+        id TEXT PRIMARY KEY, merchant_id TEXT NOT NULL, number INTEGER NOT NULL, quote_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'completed')),
+        test INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL, email TEXT NOT NULL, shipping_address_json TEXT NOT NULL,
+        shipping_title TEXT, shipping_clp INTEGER NOT NULL DEFAULT 0 CHECK (shipping_clp >= 0), total_clp INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        order_id TEXT UNIQUE, order_number INTEGER, completed_at TEXT, payment_evidence_json TEXT,
+        UNIQUE (merchant_id, number), UNIQUE (merchant_id, order_number),
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS native_draft_item (
+        draft_id TEXT NOT NULL, position INTEGER NOT NULL, variant_id TEXT NOT NULL, sku TEXT NOT NULL, title TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0), unit_price_clp INTEGER NOT NULL,
+        PRIMARY KEY (draft_id, position),
+        FOREIGN KEY (draft_id) REFERENCES native_draft(id) ON DELETE CASCADE,
+        FOREIGN KEY (variant_id) REFERENCES native_variant(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS native_sequence (
+        merchant_id TEXT NOT NULL, name TEXT NOT NULL, value INTEGER NOT NULL,
+        PRIMARY KEY (merchant_id, name),
+        FOREIGN KEY (merchant_id) REFERENCES merchant(id)
+      ) STRICT;
     `);
     const merchantColumns = this.db.prepare("PRAGMA table_info(merchant)").all() as Array<{ name: string }>;
     if (!merchantColumns.some((column) => column.name === "shopify_credentials_ref")) {
@@ -753,6 +835,143 @@ export class SetarehDatabase {
   revokeShopifyInstallation(shop: string) {
     const result = this.db.prepare("UPDATE shopify_installation SET status = 'uninstalled', access_token_enc = NULL, access_token_expires_at = NULL, refresh_token_enc = NULL, refresh_token_expires_at = NULL, updated_at = ? WHERE shop = ?").run(now(), shop);
     return result.changes === 1;
+  }
+
+
+  // ---------------------------------------------------------------------------------------------------
+  // Native stores: the catalog, stock and orders Setareh holds itself (native-store.ts decides the rules).
+  // Every statement below is scoped by merchant_id: one store never reads or changes another store's rows.
+  // ---------------------------------------------------------------------------------------------------
+
+  /**
+   * Registers a store with no outside platform. It starts like a store that just approved the Shopify app:
+   * pending_setup, no payout address, no caps, so it cannot sell until its owner sets them. Its id doubles
+   * as `shop_domain` (the setup flow and the lookups by shop are keyed on that column).
+   */
+  createNativeMerchant(input: { id: string; name: string }): MerchantRecord {
+    if (!NATIVE_MERCHANT_ID.test(input.id)) throw new Error("A native store id uses lowercase letters, digits and hyphens only (1 to 63 characters, no hyphen at either end).");
+    const name = input.name.trim();
+    if (!name) throw new Error("A native store needs a name.");
+    // A Shopify store's id is the handle of its domain, so the id alone covers both kinds of store.
+    if (this.getMerchant(input.id) || this.getMerchantByShop(input.id)) throw new Error(`A store with id ${input.id} is already registered.`);
+    this.db.prepare("INSERT INTO merchant (id, name, platform, shop_domain, stellar_recipient, status, configured_by) VALUES (?, ?, 'native', ?, '', 'pending_setup', 'owner')").run(input.id, name, input.id);
+    log("info", "merchant.registered", { merchantId: input.id, status: "pending_setup" });
+    return this.getMerchant(input.id)!;
+  }
+
+  /**
+   * Writes a validated catalog file in one transaction: every row or none. A SKU the store already has is
+   * updated in place, keeping its variant id (quotes and drafts point at it); rows sharing a product title
+   * hang from one product. Variants the file does not mention are left as they are.
+   */
+  importNativeCatalog(merchantId: string, rows: NativeCatalogRow[]): Array<{ sku: string; variantId: string; action: "created" | "updated" }> {
+    const merchant = this.getMerchant(merchantId);
+    if (!merchant) throw new Error(`Merchant ${merchantId} is not registered.`);
+    if (merchant.platform !== "native") throw new Error(`Store ${merchantId} keeps its catalog on ${merchant.platform}; a catalog can only be imported into a native store.`);
+    return this.transaction(() => {
+      const at = now();
+      const findProduct = this.db.prepare("SELECT id FROM native_product WHERE merchant_id = ? AND title = ?");
+      const insertProduct = this.db.prepare("INSERT INTO native_product (id, merchant_id, title, handle, created_at) VALUES (?, ?, ?, ?, ?)");
+      const findVariant = this.db.prepare("SELECT id FROM native_variant WHERE merchant_id = ? AND sku = ?");
+      const insertVariant = this.db.prepare("INSERT INTO native_variant (id, merchant_id, product_id, sku, title, price_clp, stock, policy, status, image_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const updateVariant = this.db.prepare("UPDATE native_variant SET product_id = ?, title = ?, price_clp = ?, stock = ?, policy = ?, status = ?, image_url = ?, updated_at = ? WHERE merchant_id = ? AND id = ?");
+      const result: Array<{ sku: string; variantId: string; action: "created" | "updated" }> = [];
+      for (const row of rows) {
+        let productId = (findProduct.get(merchantId, row.product) as { id: string } | undefined)?.id;
+        if (!productId) {
+          productId = `${NATIVE_PRODUCT_PREFIX}${randomUUID()}`;
+          insertProduct.run(productId, merchantId, row.product, handleFrom(row.product), at);
+        }
+        const existing = (findVariant.get(merchantId, row.sku) as { id: string } | undefined)?.id;
+        if (existing) {
+          updateVariant.run(productId, row.variant, row.priceClp, row.stock, row.policy, row.status, row.imageUrl, at, merchantId, existing);
+          result.push({ sku: row.sku, variantId: existing, action: "updated" });
+        } else {
+          const id = `${NATIVE_VARIANT_PREFIX}${randomUUID()}`;
+          insertVariant.run(id, merchantId, productId, row.sku, row.variant, row.priceClp, row.stock, row.policy, row.status, row.imageUrl, at, at);
+          result.push({ sku: row.sku, variantId: id, action: "created" });
+        }
+      }
+      // A product renamed in the file leaves its old row with no variants; nothing points at products but variants.
+      this.db.prepare("DELETE FROM native_product WHERE merchant_id = ? AND id NOT IN (SELECT product_id FROM native_variant WHERE merchant_id = ?)").run(merchantId, merchantId);
+      return result;
+    });
+  }
+
+  /** The whole catalog of one store, inactive rows included; the caller filters. */
+  listNativeVariants(merchantId: string): NativeVariantRecord[] {
+    const rows = this.db.prepare(`${NATIVE_VARIANT_SELECT} WHERE v.merchant_id = ? ORDER BY p.title, v.title, v.sku`).all(merchantId) as Array<Record<string, unknown>>;
+    return rows.map(nativeVariantFromRow);
+  }
+
+  getNativeVariant(merchantId: string, id: string): NativeVariantRecord | undefined {
+    const row = this.db.prepare(`${NATIVE_VARIANT_SELECT} WHERE v.merchant_id = ? AND v.id = ?`).get(merchantId, id) as Record<string, unknown> | undefined;
+    return row ? nativeVariantFromRow(row) : undefined;
+  }
+
+  /** Operator-side stock of one SKU; null stops tracking it. False when the store has no such SKU. */
+  setNativeStock(merchantId: string, sku: string, stock: number | null) {
+    return this.db.prepare("UPDATE native_variant SET stock = ?, updated_at = ? WHERE merchant_id = ? AND sku = ?").run(stock, now(), merchantId, sku).changes === 1;
+  }
+
+  /** Takes units of a tracked variant out of stock. The caller decides whether the stock allows it. */
+  takeNativeStock(merchantId: string, variantId: string, quantity: number) {
+    return this.db.prepare("UPDATE native_variant SET stock = stock - ?, updated_at = ? WHERE merchant_id = ? AND id = ? AND stock IS NOT NULL").run(quantity, now(), merchantId, variantId).changes === 1;
+  }
+
+  /**
+   * The next number of one of a store's series (drafts, orders). Call it inside `transaction`: a rolled-back
+   * attempt gives its number back, so a series has no gaps left by failures.
+   */
+  nextNativeNumber(merchantId: string, name: "draft" | "order", first: number): number {
+    const row = this.db.prepare("INSERT INTO native_sequence (merchant_id, name, value) VALUES (?, ?, ?) ON CONFLICT(merchant_id, name) DO UPDATE SET value = value + 1 RETURNING value").get(merchantId, name, first) as { value: number };
+    return Number(row.value);
+  }
+
+  /** Stores a draft with its items as given. Call it inside `transaction`, together with the reads that priced it. */
+  insertNativeDraft(input: Omit<NativeDraftRecord, "status" | "createdAt" | "order">): NativeDraftRecord {
+    const createdAt = now();
+    this.db.prepare("INSERT INTO native_draft (id, merchant_id, number, quote_id, status, test, note, email, shipping_address_json, shipping_title, shipping_clp, total_clp, created_at) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(input.id, input.merchantId, input.number, input.quoteId, input.test ? 1 : 0, input.note, input.email, input.shippingAddressJson, input.shippingTitle, input.shippingClp, input.totalClp, createdAt);
+    const insertItem = this.db.prepare("INSERT INTO native_draft_item (draft_id, position, variant_id, sku, title, quantity, unit_price_clp) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    input.items.forEach((item, position) => insertItem.run(input.id, position, item.variantId, item.sku, item.title, item.quantity, item.unitPriceClp));
+    return { ...input, status: "open", createdAt, order: null };
+  }
+
+  getNativeDraft(merchantId: string, id: string): NativeDraftRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM native_draft WHERE merchant_id = ? AND id = ?").get(merchantId, id) as Record<string, unknown> | undefined;
+    return row ? this.nativeDraftFromRow(row) : undefined;
+  }
+
+  /** The draft that became this order, in this store only. */
+  getNativeDraftByOrder(merchantId: string, orderId: string): NativeDraftRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM native_draft WHERE merchant_id = ? AND order_id = ?").get(merchantId, orderId) as Record<string, unknown> | undefined;
+    return row ? this.nativeDraftFromRow(row) : undefined;
+  }
+
+  /** Deletes an open draft and its items (the buyer's email and address go with it). A completed draft is an order and stays. */
+  deleteNativeDraft(merchantId: string, id: string) {
+    return this.db.prepare("DELETE FROM native_draft WHERE merchant_id = ? AND id = ? AND status = 'open'").run(merchantId, id).changes === 1;
+  }
+
+  /** Turns an open draft into an order. Call it inside `transaction`, after the stock was taken. */
+  completeNativeDraft(merchantId: string, id: string, order: { id: string; number: number }) {
+    return this.db.prepare("UPDATE native_draft SET status = 'completed', order_id = ?, order_number = ?, completed_at = ? WHERE merchant_id = ? AND id = ? AND status = 'open'").run(order.id, order.number, now(), merchantId, id).changes === 1;
+  }
+
+  /** Overwrites the evidence with the same kind of value, so repeating it changes nothing. False when the store has no such order. */
+  setNativeOrderEvidence(merchantId: string, orderId: string, evidenceJson: string) {
+    return this.db.prepare("UPDATE native_draft SET payment_evidence_json = ? WHERE merchant_id = ? AND order_id = ?").run(evidenceJson, merchantId, orderId).changes === 1;
+  }
+
+  private nativeDraftFromRow(row: Record<string, unknown>): NativeDraftRecord {
+    const items = this.db.prepare("SELECT variant_id, sku, title, quantity, unit_price_clp FROM native_draft_item WHERE draft_id = ? ORDER BY position").all(String(row.id)) as Array<Record<string, unknown>>;
+    return {
+      id: String(row.id), merchantId: String(row.merchant_id), number: Number(row.number), quoteId: String(row.quote_id), status: row.status === "completed" ? "completed" : "open", test: Number(row.test) === 1, note: String(row.note),
+      email: String(row.email), shippingAddressJson: String(row.shipping_address_json), shippingTitle: row.shipping_title === null ? null : String(row.shipping_title), shippingClp: Number(row.shipping_clp), totalClp: Number(row.total_clp), createdAt: String(row.created_at),
+      items: items.map((item) => ({ variantId: String(item.variant_id), sku: String(item.sku), title: String(item.title), quantity: Number(item.quantity), unitPriceClp: Number(item.unit_price_clp) })),
+      order: row.order_id === null || row.order_id === undefined ? null : { id: String(row.order_id), number: Number(row.order_number), completedAt: String(row.completed_at), paymentEvidenceJson: row.payment_evidence_json === null || row.payment_evidence_json === undefined ? null : String(row.payment_evidence_json) },
+    };
   }
 
   markManualReview(quoteId: string) { this.updateQuoteStatus(quoteId, "manual_review"); }
