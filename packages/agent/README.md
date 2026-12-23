@@ -1,7 +1,7 @@
 # setareh-agent
 
 Agente comprador de [Setareh](https://docs.setareh.site/) para Claude Code y
-cualquier cliente MCP: busca en una tienda Shopify conectada a Setareh, fija
+cualquier cliente MCP: busca en una tienda conectada a Setareh, fija
 una cotización y la paga en USDC sobre Stellar con x402, firmando con una
 wallet que vive sólo en tu computador.
 

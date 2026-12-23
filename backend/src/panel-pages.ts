@@ -230,7 +230,7 @@ export function homePage(chrome: PageChrome, view: HomeView) {
     ${view.orders.length === 0 ? html`<p class="muted">Todavía no tienes pedidos. Cuando un agente compre y el pago se confirme, el pedido aparece aquí.</p>` : html`
       ${view.pendingOrders > 0 ? html`<p><strong>${plural(view.pendingOrders, "pedido pendiente", "pedidos pendientes")} de despacho.</strong></p>` : ""}
       ${ordersTable(view.orders, view.fulfilments)}
-      <p><a href="/panel/pedidos">Ver los ${view.totalOrders} pedidos</a></p>`}`);
+      <p><a href="/panel/pedidos">${view.totalOrders === 1 ? "Ver el pedido" : `Ver los ${view.totalOrders} pedidos`}</a></p>`}`);
 }
 
 // -------------------------------------------------------------------------------------------- catalog
