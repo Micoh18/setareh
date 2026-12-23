@@ -54,6 +54,13 @@ export function parseCsv(text: string, delimiter = ","): string[][] {
   return records;
 }
 
+/**
+ * A spreadsheet runs a cell that starts like a formula. The catalog download puts an apostrophe before such
+ * names, as spreadsheets themselves do, and both readers of the layout take it off, so nothing changes on the way back.
+ */
+export const guardFormula = (value: string) => (/^'*[=+\-@\t\r]/.test(value) ? `'${value}` : value);
+export const unguardFormula = (value: string) => (/^'+[=+\-@\t\r]/.test(value) ? value.slice(1) : value);
+
 const REQUIRED_COLUMNS = ["sku", "product", "price_clp", "stock"] as const;
 const OPTIONAL_COLUMNS = ["variant", "policy", "image_url", "status"] as const;
 const STATUSES: NativeCatalogStatus[] = ["active", "draft", "archived"];
@@ -97,17 +104,17 @@ export function parseCatalogCsv(text: string): ParsedCatalog {
     const value = (name: string) => { const position = header.indexOf(name); return position >= 0 ? record[position].trim().replace(/\s+/g, " ") : ""; };
     const before = errors.length;
 
-    const sku = value("sku");
+    const sku = unguardFormula(value("sku"));
     if (!sku) fail("sku is empty.");
     else if (sku.length > 64) fail("sku is longer than 64 characters.");
     else if (firstRowOfSku.has(sku)) fail(`sku ${sku} is already on row ${firstRowOfSku.get(sku)}.`);
     else firstRowOfSku.set(sku, row);
 
-    const product = value("product");
+    const product = unguardFormula(value("product"));
     if (!product) fail("product is empty.");
     else if (product.length > 200) fail("product is longer than 200 characters.");
 
-    const variant = value("variant") || DEFAULT_VARIANT_TITLE;
+    const variant = unguardFormula(value("variant")) || DEFAULT_VARIANT_TITLE;
     if (variant.length > 200) fail("variant is longer than 200 characters.");
 
     // Digits only: "12.990" and "12,990" are read differently in Chile and elsewhere, so neither is guessed.

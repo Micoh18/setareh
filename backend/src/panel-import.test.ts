@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { importCatalog } from "./catalog-import.js";
+import { importCatalog, parseCatalogCsv } from "./catalog-import.js";
 import { SetarehDatabase } from "./db.js";
 import { captureLogs } from "./log.js";
 import { IMPORT_LIMITS, TEMPLATE_EXAMPLE, buildPreview, catalogFingerprint, catalogToCsv, parseImportFile, type ParsedImport } from "./panel-import.js";
@@ -245,4 +245,25 @@ test("the preview says what is created, what changes from what to what, what sta
     db.updatePanelVariant("feria", current.find((variant) => variant.sku === "G-1")!.id, { priceClp: 5001, stock: 1, status: "active" });
     assert.notEqual(catalogFingerprint(db.listNativeVariants("feria")), before);
   } finally { db.close(); restoreLogs(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("a product that arrives as a draft or archived says in the preview that it will not be on sale", () => {
+  const shopify = ["Handle,Title,Published,Option1 Name,Option1 Value,Variant SKU,Variant Inventory Tracker,Variant Inventory Qty,Variant Inventory Policy,Variant Price,Status",
+    "poncho,Poncho,FALSE,Title,Default Title,PON-1,shopify,2,deny,59990.00,draft", "gorro,Gorro,TRUE,Title,Default Title,GOR-1,shopify,2,deny,9990.00,active", "viejo,Viejo,TRUE,Title,Default Title,VIE-1,shopify,2,deny,9990.00,archived"].join("\n");
+  const notes = Object.fromEntries(buildPreview(ok(parseImportFile(shopify)), []).items.map((item) => [item.sku, item.notes.join(" ")]));
+  assert.match(notes["PON-1"], /queda pausado/);
+  assert.match(notes["VIE-1"], /queda archivado/);
+  assert.equal(notes["GOR-1"], "");
+});
+
+test("the catalog download neutralizes names a spreadsheet would run as a formula, and both readers restore them", () => {
+  const names = ["=HYPERLINK(1)", "+56 taza", "-20% gorro", "@casa", "'=ya citado", "L'Oca"];
+  const variants = names.map((name, index) => ({ sku: `=S${index}`, productTitle: name, title: name, priceClp: 1000, stock: 1, policy: "DENY", imageUrl: null, status: "active" })) as unknown as Parameters<typeof catalogToCsv>[0];
+  const csv = catalogToCsv(variants);
+  for (const line of csv.replace("\uFEFF", "").trim().split("\r\n").slice(1)) for (const cell of line.split(",").slice(0, 3)) assert.doesNotMatch(cell, /^[=+\-@]/);
+  const expected = names.map((name, index) => [`=S${index}`, name, name]);
+  assert.deepEqual(ok(parseImportFile(csv)).rows.map((row) => [row.sku, row.product, row.variant]), expected);
+  const cli = parseCatalogCsv(csv);
+  assert.deepEqual(cli.errors, []);
+  assert.deepEqual(cli.rows.map((row) => [row.sku, row.product, row.variant]), expected);
 });

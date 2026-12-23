@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { parseCsv } from "./catalog-import.js";
+import { guardFormula, parseCsv, unguardFormula } from "./catalog-import.js";
 import type { NativeCatalogRow, NativeCatalogStatus, NativeInventoryPolicy, NativeVariantRecord } from "./db.js";
 import { DEFAULT_VARIANT_TITLE } from "./native-store.js";
 import type { StoredImportPayload } from "./panel-types.js";
@@ -114,10 +114,10 @@ function readTemplate(records: string[][]): Layout {
   records.slice(1).forEach((record, offset) => {
     const line = offset + 2;
     if (record.every((value) => value.trim() === "")) return;
-    const sku = cellAt(record, at("sku"));
-    const product = cellAt(record, at("product"));
+    const sku = unguardFormula(cellAt(record, at("sku")));
+    const product = unguardFormula(cellAt(record, at("product")));
     if (sku) layout.presentSkus.push(sku);
-    const candidate: Candidate = { line, label: product || sku || `Fila ${line}`, sku, product, variant: cellAt(record, at("variant")) || DEFAULT_VARIANT_TITLE, priceText: cellAt(record, at("price_clp")), stock: null, policy: "DENY", status: "active", imageText: cellAt(record, at("image_url")), notes: [] };
+    const candidate: Candidate = { line, label: product || sku || `Fila ${line}`, sku, product, variant: unguardFormula(cellAt(record, at("variant"))) || DEFAULT_VARIANT_TITLE, priceText: cellAt(record, at("price_clp")), stock: null, policy: "DENY", status: "active", imageText: cellAt(record, at("image_url")), notes: [] };
     if (!sku) candidate.error = "Falta el SKU (el código del producto).";
     const stockText = cellAt(record, at("stock"));
     if (stockText === "") candidate.stock = null;
@@ -364,6 +364,9 @@ export function parseImportFile(text: string): ParsedImport {
     if (candidate.stock !== null && !(candidate.stock >= 0 && candidate.stock <= MAX_AMOUNT)) { fail("El stock es demasiado alto para ser real."); continue; }
     let imageUrl: string | null = null;
     const notes = [...candidate.notes];
+    // A product that will not be on sale says so in the preview, whatever the file it came from.
+    if (candidate.status === "draft" && !notes.some((note) => /pausad[oa]/.test(note))) notes.push("Está como borrador o pausado en el archivo: queda pausado. Puedes activarlo después.");
+    if (candidate.status === "archived") notes.push("Está archivado en el archivo: queda archivado y no se vende.");
     if (candidate.imageText) {
       // Agents are handed this address as it is, so only a plain web address is kept; a bad one costs the picture, not the product.
       const parsed = URL.canParse(candidate.imageText) ? new URL(candidate.imageText) : undefined;
@@ -449,7 +452,7 @@ export function buildPreview(parsed: Extract<ParsedImport, { ok: true }>, curren
 /** The store's catalog in Setareh's own layout: what the template download holds for a store that already has products. */
 export function catalogToCsv(variants: NativeVariantRecord[]) {
   const field = (value: string) => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-  const lines = variants.map((variant) => [variant.sku, variant.productTitle, variant.title === DEFAULT_VARIANT_TITLE ? "" : variant.title, String(variant.priceClp), variant.stock === null ? "" : String(variant.stock), variant.policy, variant.imageUrl ?? "", variant.status].map(field).join(","));
+  const lines = variants.map((variant) => [guardFormula(variant.sku), guardFormula(variant.productTitle), variant.title === DEFAULT_VARIANT_TITLE ? "" : guardFormula(variant.title), String(variant.priceClp), variant.stock === null ? "" : String(variant.stock), variant.policy, variant.imageUrl ?? "", variant.status].map(field).join(","));
   // The mark makes a spreadsheet read the accents right; the importer drops it.
   return `\uFEFF${[TEMPLATE_HEADER, ...lines].join("\r\n")}\r\n`;
 }
