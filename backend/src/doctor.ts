@@ -3,17 +3,21 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { CommerceService, asNetwork } from "./commerce.js";
+import { createStoreRuntime, shopifyConfigured, verifyStore } from "./store-runtime.js";
 import { loadConfig } from "./config.js";
 import { SetarehDatabase } from "./db.js";
-import { SHOPIFY_REQUIRED_SCOPES, createShopifyRuntime, shopifyAuthMode } from "./shopify-oauth.js";
+import { shopifyAuthMode } from "./shopify-oauth.js";
 import { createNetworkRecipientChecker } from "./merchant-setup.js";
 import { PUBNET, PUBNET_HARD_CAPS, TESTNET, effectiveCaps, endpointsFor, missingPubnetSettings, networkOpen, type StellarNetwork } from "./networks.js";
 import { KNOWN_PROTOCOL_VERSION, checkProtocol } from "./stellar-preflight.js";
 
 dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"), quiet: true });
 
-const authMode = shopifyAuthMode();
-const required = ["SHOPIFY_STORE_DOMAIN", "SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET", "STELLAR_MERCHANT_ADDRESS", "SETAREH_USDC_PER_CLP", ...(authMode === "authorization_code" ? ["SETAREH_TOKEN_ENCRYPTION_KEY", "SETAREH_BASE_URL"] : [])];
+// An instance that serves native stores only sets no SHOPIFY_* variable, and none is asked of it. With any
+// of them set, Shopify is meant to be served and everything it needs is required, as before.
+const withShopify = shopifyConfigured();
+const authMode = withShopify ? shopifyAuthMode() : undefined;
+const required = [...(withShopify ? ["SHOPIFY_STORE_DOMAIN", "SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET", "STELLAR_MERCHANT_ADDRESS"] : []), "SETAREH_USDC_PER_CLP", ...(authMode === "authorization_code" ? ["SETAREH_TOKEN_ENCRYPTION_KEY", "SETAREH_BASE_URL"] : [])];
 const missing = required.filter((name) => !process.env[name]?.trim());
 
 async function main() {
@@ -28,8 +32,8 @@ async function main() {
     ok: true,
     network: config.stellarNetwork,
     paymentAsset: config.stellarAsset,
-    merchantAddressConfigured: true,
-    shopifyAuthMode: authMode,
+    merchantAddressConfigured: Boolean(config.stellarMerchantAddress),
+    shopifyAuthMode: authMode ?? "shopify_not_configured",
     agentAuth: config.agentAuth ?? "required",
     quoteTtlMinutes: config.quoteTtlMinutes,
     agentEnvironmentFilePresent: existsSync(resolve(process.cwd(), "agent.env")),
@@ -42,10 +46,10 @@ async function main() {
   report.pubnet = { lock: config.pubnetAllowed ? "open" : "closed", missing: missingPubnetSettings(config), facilitatorApiKeySet: Boolean(config.pubnet?.facilitatorApiKey), hardCaps: PUBNET_HARD_CAPS };
   if (process.argv.includes("--verify")) {
     const database = new SetarehDatabase(config.databasePath);
-    const runtime = createShopifyRuntime(database, config.baseUrl);
+    const runtime = createStoreRuntime(database, config.baseUrl);
     // Registers the environment store exactly as the service does at start-up, so the list below is what the service serves.
-    const commerce = new CommerceService(config, database, runtime.directory);
-    if (runtime.oauth) report.shopifyInstallation = runtime.oauth.installationStatus(runtime.client.domain);
+    const commerce = new CommerceService(config, database, runtime.stores);
+    if (runtime.shopify?.oauth) report.shopifyInstallation = runtime.shopify.oauth.installationStatus(runtime.shopify.client.domain);
     // Each store's payout account is checked on the store's own network (its Horizon, its USDC).
     const checkRecipient = createNetworkRecipientChecker(config);
     const networksInUse = new Set<StellarNetwork>([TESTNET]);
@@ -54,22 +58,14 @@ async function main() {
     for (const merchant of database.listMerchants()) {
       // One line per store: who it is, whether it can sell, and what was actually verified. Never the payout address itself.
       const caps = effectiveCaps(merchant);
-      const entry: Record<string, unknown> = { merchant: merchant.id, name: merchant.name, shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open, configuredBy: merchant.configuredBy, maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc, ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}), agentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length };
+      const entry: Record<string, unknown> = { merchant: merchant.id, name: merchant.name, ...(merchant.platform !== "shopify" ? { platform: merchant.platform } : {}), shopDomain: merchant.shopDomain, status: merchant.status, network: merchant.network, networkOpen: networkOpen(config, merchant.network).open, configuredBy: merchant.configuredBy, maxOrderUsdc: merchant.maxOrderUsdc, maxDayUsdc: merchant.maxDayUsdc, ...(caps.hardCapped ? { appliedCaps: { maxOrderUsdc: caps.maxOrderUsdc, maxDayUsdc: caps.maxDayUsdc } } : {}), agentKeys: database.listAgentKeys(merchant.id).filter((key) => !key.revokedAt).length };
       if (merchant.status === "active") {
         try {
-          const network = asNetwork(merchant.network);
-          networksInUse.add(network);
-          const gate = networkOpen(config, network);
-          if (!gate.open) throw new Error(`network: ${gate.detail}`);
-          const client = runtime.directory.clientFor(merchant);
-          const sample = await client.searchVariants("", 1);
-          const scopes = await client.getAccessScopes();
-          const missing = SHOPIFY_REQUIRED_SCOPES.filter((scope) => !scopes.includes(scope));
-          if (missing.length) throw new Error(`missing Shopify scopes: ${missing.join(", ")}`);
-          const recipient = await checkRecipient(merchant.stellarRecipient, network);
-          if (!recipient.ok) throw new Error(`payout account on ${network}: ${recipient.reason}`);
-          if (merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null) throw new Error("caps are not set");
-          entry.verified = { shopify: true, sampleVariants: sample.length, requiredScopes: true, payoutAccountTrustsUsdc: true, capsSet: true };
+          networksInUse.add(asNetwork(merchant.network));
+          // Each store is checked on the platform it is on: Shopify's scopes, what a native store holds, or what a WooCommerce store answers.
+          const checked = await verifyStore({ merchant, config, db: database, stores: runtime.stores, checkRecipient });
+          entry.verified = checked.verified;
+          checked.warnings.forEach(warn);
         } catch (error) {
           failedStores += 1;
           entry.verified = false;
@@ -98,9 +94,12 @@ async function main() {
     }
     report.activeStores = stores.filter((store) => store.status === "active").length;
     if (failedStores > 0) throw new Error(`${failedStores} active store(s) failed verification: ${stores.filter((store) => store.error).map((store) => `${store.merchant} (${store.error})`).join("; ")}`);
-    const shopify = runtime.client;
-    const variants = await shopify.searchVariants("", 1);
-    report.shopify = { connected: true, sampleVariants: variants.length, requiredScopesVerified: true };
+    if (runtime.shopify) {
+      const variants = await runtime.shopify.client.searchVariants("", 1);
+      report.shopify = { connected: true, sampleVariants: variants.length, requiredScopesVerified: true };
+    } else {
+      report.shopify = { configured: false };
+    }
     // Pubnet is checked whenever its lock is open, even before any store uses it: that is the moment to find out.
     if (config.pubnetAllowed) networksInUse.add(PUBNET);
     const networks: Record<string, unknown> = {};

@@ -1,3 +1,4 @@
+import type { CommerceService } from "./commerce.js";
 import type { PaymentAttemptRecord, QuoteRecord } from "./db.js";
 import { lookupTransaction, searchTransfers, usdcUnits, type ExpectedSettlement, type SettlementRpc } from "./stellar-settlement.js";
 
@@ -73,4 +74,43 @@ export async function reconcileUnknownPayment(server: SettlementRpc, input: Reco
   return expiration === null
     ? { verdict: "pending", reason: "No transfer found and the authorization expiry is unknown; pass --tx once found, or review manually.", latestLedger: health.latestLedger }
     : { verdict: "pending", reason: "No transfer found yet, but the signed authorization can still be submitted.", retryAfterLedger: expiration + 1, latestLedger: health.latestLedger };
+}
+
+/**
+ * `npm run reconcile:payment`: decides a payment_unknown quote from the network and, with `apply`, acts on
+ * it. A paid quote is verified by both readers and its order placed through the service, which reaches the
+ * quote's store on whatever platform it is on. The exit code is 2 when the network gave no decision.
+ */
+export async function reconcilePaymentCommand(commerce: CommerceService, input: { quoteId: string; operatorTransaction?: string; apply: boolean; now?: Date }): Promise<{ report: Record<string, unknown>; exitCode: number }> {
+  const { quoteId } = input;
+  const db = commerce.db;
+  const quote = db.getQuote(quoteId);
+  if (!quote) throw new Error("Quote not found.");
+  if (quote.status !== "payment_unknown") throw new Error(`Quote is ${quote.status}; reconcile:payment only resolves payment_unknown quotes.`);
+  const attempt = db.getLatestPaymentAttempt(quoteId);
+  if (!attempt || attempt.outcome !== "unknown") throw new Error("No unknown settlement attempt is recorded for this quote.");
+
+  // Read on the quote's own network (its RPC from the configuration), whatever network the store is on now.
+  const expected = commerce.expectedSettlement(quote);
+  const verdict = await reconcileUnknownPayment(commerce.chainFor(quote.network).rpc, {
+    quote, attempt, asset: expected.asset, payTo: expected.payTo, operatorTransaction: input.operatorTransaction, now: input.now,
+    claimedElsewhere: (hash) => { const owner = db.getQuoteIdByTransaction(hash); return owner !== undefined && owner !== quoteId; },
+  });
+  const report: Record<string, unknown> = { quoteId, network: quote.network, attempt: { reason: attempt.errorReason, recordedAt: attempt.createdAt }, ...verdict, applied: false };
+
+  if (input.apply && (verdict.verdict === "paid" || verdict.verdict === "unpaid")) {
+    if (verdict.verdict === "paid") {
+      commerce.recordReconciledSettlement(quoteId, verdict.transactionHash);
+      // Same rule as the automatic path: the order needs Stellar RPC and Horizon to agree on the hash.
+      const verification = await commerce.verifySettlementWithRetries(quoteId);
+      report.verification = { verdict: verification.verdict, reason: "reason" in verification ? verification.reason : undefined };
+      if (verification.verdict !== "verified") throw new Error(`The transaction was found by the RPC but not confirmed by both readers (${verification.verdict}); the quote is ${db.getQuote(quoteId)?.status}.`);
+      report.order = await commerce.placePaidOrder(quoteId, true);
+    } else {
+      commerce.markReconciledUnpaid(quoteId);
+    }
+    report.applied = true;
+  }
+  report.status = db.getQuote(quoteId)?.status;
+  return { report, exitCode: verdict.verdict !== "paid" && verdict.verdict !== "unpaid" ? 2 : 0 };
 }

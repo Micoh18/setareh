@@ -41,6 +41,7 @@ export type SetarehConfig = {
    */
   stellarNetwork: "stellar:testnet";
   stellarAsset: string;
+  /** Payout address of the environment store; empty in an instance that defines none (no SHOPIFY_STORE_DOMAIN). */
   stellarMerchantAddress: string;
   facilitatorUrl: string;
   baseUrl?: string;
@@ -81,6 +82,8 @@ export type SetarehConfig = {
   /** Background settlement worker: reconciles payment_unknown, verifies payment_settled, resumes interrupted orders, purges. */
   settlementWorker?: { enabled: boolean; intervalMs: number; maxUnknownMs: number; maxVerificationMs: number };
   retention?: { auto: boolean; expiredAfterDays: number; orderedAfterDays: number; everyMs: number };
+  /** The store panel (/panel): how long a session lasts, when the catalog is called stale, and how often one address may try to enter. */
+  panel?: { sessionLimits: { idleMs: number; absoluteMs: number }; staleCatalogDays: number; loginAttemptsPerHour: number };
 };
 
 function positiveInteger(name: string, fallback: number): number {
@@ -127,8 +130,10 @@ export function loadConfig(): SetarehConfig {
 
   const stellarAsset = process.env.STELLAR_PAYMENT_ASSET ?? "USDC";
   if (stellarAsset !== "USDC") throw new Error("Only USDC is supported by the hackathon payment flow.");
-  const stellarMerchantAddress = required("STELLAR_MERCHANT_ADDRESS");
-  if (!StrKey.isValidEd25519PublicKey(stellarMerchantAddress)) {
+  // The address belongs to the store this instance defines from its environment. An instance with no such
+  // store (native stores only: each brings its own address from its setup page) does not need one.
+  const stellarMerchantAddress = process.env.SHOPIFY_STORE_DOMAIN?.trim() ? required("STELLAR_MERCHANT_ADDRESS") : process.env.STELLAR_MERCHANT_ADDRESS?.trim() ?? "";
+  if (stellarMerchantAddress && !StrKey.isValidEd25519PublicKey(stellarMerchantAddress)) {
     throw new Error("STELLAR_MERCHANT_ADDRESS must be a valid Stellar public account address.");
   }
   const baseUrl = process.env.SETAREH_BASE_URL?.trim();
@@ -178,6 +183,11 @@ export function loadConfig(): SetarehConfig {
       // The addendum commits to a decision on every payment_unknown quote within five minutes, with no operator.
       maxUnknownMs: positiveInteger("SETAREH_SETTLEMENT_MAX_UNKNOWN_MS", 5 * 60_000),
       maxVerificationMs: positiveInteger("SETAREH_SETTLEMENT_MAX_VERIFICATION_MS", 5 * 60_000),
+    },
+    panel: {
+      sessionLimits: { idleMs: positiveInteger("SETAREH_PANEL_IDLE_MINUTES", 12 * 60) * 60_000, absoluteMs: positiveInteger("SETAREH_PANEL_SESSION_HOURS", 7 * 24) * 60 * 60_000 },
+      staleCatalogDays: positiveInteger("SETAREH_PANEL_STALE_CATALOG_DAYS", 14),
+      loginAttemptsPerHour: positiveInteger("SETAREH_PANEL_LOGIN_ATTEMPTS_PER_HOUR", 20),
     },
     retention: { auto: (process.env.SETAREH_RETENTION_AUTO ?? "on") !== "off", expiredAfterDays: positiveInteger("SETAREH_RETENTION_EXPIRED_DAYS", 30), orderedAfterDays: positiveInteger("SETAREH_RETENTION_ORDERED_DAYS", 90), everyMs: positiveInteger("SETAREH_RETENTION_EVERY_MS", 24 * 60 * 60_000) },
   };

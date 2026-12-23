@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CommerceService } from "./commerce.js";
 import type { QuoteStatus, SetarehDatabase } from "./db.js";
 import { errorMessage, log, withCorrelation } from "./log.js";
+import { sweepUnpayableDrafts } from "./native-store.js";
 import { STUCK_AFTER_MS } from "./operations.js";
 import { reconcileUnknownPayment } from "./payment-reconciliation.js";
 
@@ -19,6 +20,8 @@ import { reconcileUnknownPayment } from "./payment-reconciliation.js";
  *   payment_settled    unverified -> verify both readers -> order, or manual_review on disagreement or deadline;
  *                      verified but orderless -> place the order (idempotent)
  *   creating_shopify_order older than the stuck threshold -> adopt or retry the Shopify order
+ *   every tick         -> remove the open drafts of native stores whose quote expired unpaid: nothing else
+ *                         expires a quote on a timer, and such a draft holds a buyer's email and address
  *   once a day         -> purge personal data per the retention policy
  */
 
@@ -34,7 +37,7 @@ export type SettlementWorkerOptions = {
 export type SettlementWorkerDeps = { db: SetarehDatabase; commerce: CommerceService; options: SettlementWorkerOptions };
 
 export type TickAction = { quoteId: string; from: QuoteStatus; action: string; to?: QuoteStatus; transactionHash?: string; error?: string };
-export type TickReport = { at: string; actions: TickAction[]; purged?: number };
+export type TickReport = { at: string; actions: TickAction[]; purged?: number; draftsRemoved: number };
 
 const age = (since: string, now: Date) => now.getTime() - new Date(since).getTime();
 
@@ -67,6 +70,14 @@ export async function runSettlementTick(deps: SettlementWorkerDeps, now = new Da
     });
   }
 
+  // After the quotes above: one that was mid-payment keeps its draft, since only unpaid, expired quotes lose theirs.
+  let draftsRemoved = 0;
+  try {
+    draftsRemoved = sweepUnpayableDrafts(db, { now, apply: true }).filter((draft) => draft.removed).length;
+  } catch (error) {
+    log("error", "settlement.worker", { action: "draft_sweep_failed", message: errorMessage(error) });
+  }
+
   let purged: number | undefined;
   if (options.retention && (state.lastPurgeAt === undefined || now.getTime() - state.lastPurgeAt >= options.retention.everyMs)) {
     const results = db.purgePersonalData({ expiredAfterDays: options.retention.expiredAfterDays, orderedAfterDays: options.retention.orderedAfterDays, now, apply: true });
@@ -75,7 +86,7 @@ export async function runSettlementTick(deps: SettlementWorkerDeps, now = new Da
     db.pruneRateHits(now.getTime() - 24 * 60 * 60_000);
     log("info", "retention.purged", { amount: purged, reason: `expired>${options.retention.expiredAfterDays}d,ordered>${options.retention.orderedAfterDays}d` });
   }
-  return { at: now.toISOString(), actions, purged };
+  return { at: now.toISOString(), actions, purged, draftsRemoved };
 }
 
 async function reconcileUnknown(deps: SettlementWorkerDeps, quote: { quoteId: string; status: QuoteStatus; since: string }, now: Date, record: (action: TickAction) => void) {

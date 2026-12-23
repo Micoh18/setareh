@@ -4,9 +4,11 @@ import { CommerceService, asNetwork } from "./commerce.js";
 import { valueNotice } from "./networks.js";
 import type { SetarehConfig } from "./config.js";
 import { result, traced } from "./mcp-tools.js";
+import { isVariantId } from "./store-platform.js";
 
+const variantIdSchema = z.string().refine(isVariantId, "variantId must be a variant id as returned by search_catalog.");
 const addressSchema = z.object({ address1: z.string().min(3), address2: z.string().optional(), city: z.string().min(2), province: z.string().optional(), country: z.string().min(2), zip: z.string().min(3), firstName: z.string().min(1), lastName: z.string().min(1), phone: z.string().optional() });
-const itemSchema = z.object({ variantId: z.string().startsWith("gid://shopify/ProductVariant/"), quantity: z.number().int().min(1).max(20) });
+const itemSchema = z.object({ variantId: variantIdSchema, quantity: z.number().int().min(1).max(20) });
 
 /**
  * The operator-side MCP server (stdio). It runs next to the database, so it is not behind agent keys;
@@ -24,7 +26,7 @@ export function createMcpServer(commerce: CommerceService, config: SetarehConfig
   }));
   server.registerTool("check_availability", {
     title: "Comprobar disponibilidad", description: "Reconsulta el inventario Shopify antes de crear una cotización. No reserva stock.",
-    inputSchema: { merchantId: merchantField, variantId: z.string().startsWith("gid://shopify/ProductVariant/"), quantity: z.number().int().min(1).max(20).default(1) },
+    inputSchema: { merchantId: merchantField, variantId: variantIdSchema, quantity: z.number().int().min(1).max(20).default(1) },
   }, traced("check_availability", async ({ merchantId, variantId, quantity }) => {
     return result(await commerce.checkAvailability(store(merchantId), variantId, quantity));
   }));

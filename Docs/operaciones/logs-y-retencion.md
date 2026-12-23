@@ -44,6 +44,9 @@ fuera de la lista o un secreto sin redactar llega a una línea de log.
 | `quote_event` | Transiciones de estado por quote con `correlationId` y hora. Sin datos personales. | Mientras exista el piloto: es la pista de auditoría. |
 | `payment_attempt` | Resultado de cada intento de pago: motivo, dirección pública del pagador, monto, ledger de expiración. | Mientras exista el piloto. |
 | `quote`, `payment`, `orders` | Líneas, montos, correo y dirección de envío de la persona compradora, hash Stellar, receipt del facilitador, IDs de orden. | Correo, dirección y receipt se purgan solos según la política de abajo; montos, estados, hash e IDs se conservan mientras exista el piloto. |
+| `panel_login_token`, `panel_session` | Hash del enlace de entrada y de la sesión del [panel](/comercios/panel/), tienda y fechas. Sin datos personales. | Se borran solos pasado su vencimiento. |
+| `panel_import_preview` | Filas ya interpretadas del archivo de catálogo que subió la tienda, hasta que confirma. Sin datos de compradores. | 30 minutos sin confirmar, o al subir otro archivo; de una importación aplicada queda sólo el resumen de conteos. |
+| `panel_order_fulfilment` | Estado de despacho de un pedido nativo y la nota de seguimiento que escribió la tienda. | Mientras exista el piloto. La nota es texto libre de la tienda y la purga automática no la toca. |
 | Snapshots del volumen | Copia de la base de datos. | Valores por defecto del proveedor. Contienen datos personales y tokens cifrados, sin la clave de cifrado. |
 | Métricas | Agregados por estado, latencias y tasas de error, calculados bajo demanda. Sin datos personales. | Se publican agregados en [Evidencia](/evidencia/). |
 | Shopify | Draft, orden, nota, etiqueta `setareh` y metafield `setareh.stellar_payment`. | Política de Shopify y del comercio. |

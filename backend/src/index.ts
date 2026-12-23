@@ -8,8 +8,8 @@ import { SetarehDatabase } from "./db.js";
 import { createHttpApp } from "./http.js";
 import { createMcpServer } from "./mcp.js";
 import { resolveTransport } from "./runtime.js";
-import { createShopifyRuntime } from "./shopify-oauth.js";
 import { startSettlementWorker } from "./settlement-worker.js";
+import { createStoreRuntime } from "./store-runtime.js";
 import { PROTOCOL_CHECK_INTERVAL_MS, checkProtocol } from "./stellar-preflight.js";
 import { log } from "./log.js";
 
@@ -17,15 +17,17 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
 
 const config = loadConfig();
 const database = new SetarehDatabase(config.databasePath);
-const shopify = createShopifyRuntime(database, config.baseUrl);
-const commerce = new CommerceService(config, database, shopify.directory);
+// Each store is served by the platform recorded on it. Shopify is there only when its variables are set:
+// an instance with native stores alone starts without any of them.
+const { shopify, stores } = createStoreRuntime(database, config.baseUrl);
+const commerce = new CommerceService(config, database, stores);
 const server = createMcpServer(commerce, config);
 const transport = resolveTransport(process.env.SETAREH_TRANSPORT, config.port);
 
 if (transport === "http" || transport === "both") {
-  const app = createHttpApp(commerce, { shopifyOAuth: shopify.oauth });
+  const app = createHttpApp(commerce, { shopifyOAuth: shopify?.oauth });
   const host = config.httpHost ?? "127.0.0.1";
-  app.listen(config.port!, host, () => log("info", "server.listening", { url: config.baseUrl ?? `http://${host}:${config.port}`, authMode: shopify.mode, oauthRoutes: shopify.oauth ? "enabled" : "disabled" }));
+  app.listen(config.port!, host, () => log("info", "server.listening", { url: config.baseUrl ?? `http://${host}:${config.port}`, authMode: shopify?.mode ?? "shopify_not_configured", oauthRoutes: shopify?.oauth ? "enabled" : "disabled" }));
   if (config.agentAuth === "off") log("warn", "server.agent_auth", { status: "off", reason: "SETAREH_AGENT_AUTH=off serves /v1 without agent keys; never use it on a public address" });
   // Protocol preflight: say so at start-up when the network moved past the version this build was tested with.
   // It is repeated while the service runs: /health shows the network as it is now, not as it was at start-up.

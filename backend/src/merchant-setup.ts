@@ -9,8 +9,16 @@ import { PUBNET, TESTNET, endpointsFor, isStellarNetwork, passphraseFor, usdcAdd
  * at Setareh types them. The link carries a random token bound to the shop, valid for a limited time and
  * spent on the first successful save; getting a new link means going through Shopify's consent again,
  * so only someone with a session in that store can set or change where its money goes.
+ *
+ * A native store has no Shopify to vouch for its owner. Its link is issued by the operator
+ * (`npm run merchant -- setup-link`) and handed to the owner in person: holding it is the proof of
+ * ownership. It is the same kind of token, in the same table, with the same life and the same single use;
+ * the page it opens lives at a path, and speaks in words, that do not mention Shopify.
  */
 export const SHOPIFY_SETUP_PATH = "/shopify/setup";
+/** Where a native store's link points. Served by every instance, with or without Shopify configured. */
+export const SETUP_PATH = "/setup";
+export type SetupPath = typeof SHOPIFY_SETUP_PATH | typeof SETUP_PATH;
 
 /**
  * Two hours, not thirty minutes: a first-time owner often has to create a Stellar account and add the
@@ -24,11 +32,15 @@ const MAX_CAP_USDC = 1_000_000;
 
 const hashToken = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
 
-/** Issues the single-use link for a shop that just completed OAuth. Only the token's hash is stored. */
-export function createSetupLink(db: SetarehDatabase, shop: string, at = Date.now()) {
+/**
+ * Issues the single-use link of a store: for a shop that just completed OAuth, or (with `path` SETUP_PATH and
+ * the store's id as `shop`, which is what a native store has in that column) for a native store whose
+ * operator asked for one. Only the token's hash is stored.
+ */
+export function createSetupLink(db: SetarehDatabase, shop: string, at = Date.now(), path: SetupPath = SHOPIFY_SETUP_PATH) {
   const token = randomBytes(32).toString("base64url");
   db.createSetupToken(hashToken(token), shop.toLowerCase(), new Date(at + SETUP_TOKEN_TTL_MS).toISOString(), at);
-  return `${SHOPIFY_SETUP_PATH}?token=${token}`;
+  return `${path}?token=${token}`;
 }
 
 const wellFormed = (token: unknown): token is string => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
@@ -158,8 +170,18 @@ export function setupMessagePage(title: string, message: string) {
  * token itself matched a row: whoever holds it got it from that store's own consent in Shopify. A link
  * Setareh does not know gets the same generic page whether or not it ever existed.
  */
-export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidShop: (shop: string) => boolean) {
+export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidShop: (shop: string) => boolean, platform: MerchantRecord["platform"] = "shopify") {
   const lifetime = describeDuration(SETUP_TOKEN_TTL_MS);
+  // A WooCommerce store gets its link from the operator, as a native one does, and reads the same words.
+  if (platform !== "shopify") {
+    // A native store's owner cannot issue a link alone, and the page offers no shortcut to one: it names nobody.
+    const nativeLead = lookup?.state === "used"
+      ? "Este enlace de configuración ya se usó: la configuración de la tienda quedó guardada y el enlace no sirve una segunda vez."
+      : lookup?.state === "expired"
+        ? `Este enlace de configuración venció. Cada enlace dura ${lifetime} desde que se emite y sirve una sola vez. Lo que hayas preparado mientras tanto (la cuenta Stellar y su trustline a USDC) sigue sirviendo.`
+        : `Este enlace de configuración no es válido, venció o ya se usó. Cada enlace dura ${lifetime} y sirve una sola vez.`;
+    return page("El enlace ya no sirve", `<p>${escapeHtml(nativeLead)}</p><p>${escapeHtml("Para obtener uno nuevo, pídeselo a la persona de Setareh que te envió este. El enlace se entrega sólo a quien administra la tienda.")}</p>`);
+  }
   const lead = lookup?.state === "used"
     ? "Este enlace de configuración ya se usó: la configuración de la tienda quedó guardada y el enlace no sirve una segunda vez."
     : lookup?.state === "expired"
@@ -173,8 +195,22 @@ export function setupLinkGonePage(lookup: SetupTokenLookup | undefined, isValidS
   return page("El enlace ya no sirve", `<p>${escapeHtml(lead)}</p><p>${escapeHtml(steps)}</p>${direct}`);
 }
 
-export function setupFormPage(input: { token: string; merchant: MerchantRecord; expiresAt: string; values?: Partial<Record<keyof SetupForm, string>>; errors?: SetupFormErrors }) {
+export function setupFormPage(input: { token: string; merchant: MerchantRecord; expiresAt: string; values?: Partial<Record<keyof SetupForm, string>>; errors?: SetupFormErrors; path?: SetupPath }) {
   const { merchant, errors = {} } = input;
+  // Only a Shopify store came here through Shopify; a WooCommerce store's link was issued by the operator, like a native one's.
+  const native = merchant.platform !== "shopify";
+  // What the page says about where the link came from and how to get another; everything else is the same form.
+  const words = native
+    ? {
+      renew: "Si vence, pide uno nuevo a la persona de Setareh que te lo envió.",
+      intro: `La tienda <strong>${escapeHtml(merchant.name)}</strong> ya está registrada en Setareh.`,
+      later: "Este enlace sirve una sola vez. Para cambiar estos datos más adelante, pide un enlace nuevo a Setareh.",
+    }
+    : {
+      renew: "Si vence, vuelve a abrir la app desde el administrador de Shopify y recibirás uno nuevo.",
+      intro: `La tienda <strong>${escapeHtml(merchant.shopDomain)}</strong> ya autorizó a Setareh.`,
+      later: "Este enlace sirve una sola vez. Para cambiar estos datos más adelante, vuelve a abrir la app desde el administrador de Shopify.",
+    };
   const network = isStellarNetwork(merchant.network) ? merchant.network : TESTNET;
   const current = {
     name: input.values?.name ?? merchant.name,
@@ -191,10 +227,10 @@ export function setupFormPage(input: { token: string; merchant: MerchantRecord; 
   return page("Configura los cobros de tu tienda", `
     <div role="note" style="border:1px solid #d9c9a8;background:#fbf6ec;border-radius:6px;padding:.8rem 1rem;margin-bottom:1.2rem">
       <strong>Antes de empezar, ten lista</strong> una cuenta Stellar testnet ya creada, con fondos y con trustline a USDC. Si aún no la tienes, créala primero: al guardar, la página comprueba la cuenta en la red.
-      <div style="margin-top:.4rem">Este enlace dura ${escapeHtml(describeDuration(SETUP_TOKEN_TTL_MS))} y te quedan unos <strong>${escapeHtml(remaining)}</strong>. Si vence, vuelve a abrir la app desde el administrador de Shopify y recibirás uno nuevo.</div>
+      <div style="margin-top:.4rem">Este enlace dura ${escapeHtml(describeDuration(SETUP_TOKEN_TTL_MS))} y te quedan unos <strong>${escapeHtml(remaining)}</strong>. ${escapeHtml(words.renew)}</div>
     </div>
-    <p>La tienda <strong>${escapeHtml(merchant.shopDomain)}</strong> ya autorizó a Setareh. Falta decir a qué cuenta llegan los pagos y cuánto puede venderse por este canal. Hasta guardar estos datos la tienda no recibe compras.</p>
-    <form method="post" action="${SHOPIFY_SETUP_PATH}" autocomplete="off">
+    <p>${words.intro} Falta decir a qué cuenta llegan los pagos y cuánto puede venderse por este canal. Hasta guardar estos datos la tienda no recibe compras.</p>
+    <form method="post" action="${input.path ?? SHOPIFY_SETUP_PATH}" autocomplete="off">
       <input type="hidden" name="token" value="${escapeHtml(input.token)}">
       ${field("name", "Nombre de la tienda", "Como quieres que aparezca para los agentes compradores.", 'maxlength="80"')}
       ${field("stellarRecipient", "Dirección Stellar que recibe los pagos", `La clave pública de tu cuenta (empieza con G). Debe existir en ${networkLabel(network)} y tener trustline a USDC. Nunca pegues aquí una clave secreta (las que empiezan con S).`, 'maxlength="56" spellcheck="false"')}
@@ -202,5 +238,5 @@ export function setupFormPage(input: { token: string; merchant: MerchantRecord; 
       ${field("maxDayUsdc", "Tope por día (USDC)", "Suma máxima de todas las compras de un día (el día cambia a las 00:00 UTC).", 'inputmode="decimal"')}
       <button type="submit" style="margin-top:1.6rem;padding:.65rem 1.2rem;font:inherit;font-weight:600;color:#fff;background:#b4532a;border:0;border-radius:6px;cursor:pointer">Guardar y activar</button>
     </form>
-    <p style="font-size:.9rem;color:#5c5348;margin-top:1.6rem">Este enlace sirve una sola vez. Para cambiar estos datos más adelante, vuelve a abrir la app desde el administrador de Shopify.</p>`);
+    <p style="font-size:.9rem;color:#5c5348;margin-top:1.6rem">${escapeHtml(words.later)}</p>`);
 }
