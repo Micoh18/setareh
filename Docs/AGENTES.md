@@ -21,10 +21,16 @@ repositorio. El paquete npm `setareh-agent`, con versión fija, trae el
 servidor MCP del lado comprador y su instalador:
 
 ```sh
-npx -y setareh-agent@0.3.5 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
-npx -y setareh-agent@0.3.5 check   # revisa la configuración sin firmar nada
-npx -y setareh-agent@0.3.5 mcp     # servidor MCP por stdio (lo arranca el cliente)
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz check   # revisa la configuración sin firmar nada
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz mcp     # servidor MCP por stdio (lo arranca el cliente)
 ```
+
+La versión más reciente (`0.3.5`) se instala por ahora desde el
+[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
+En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
+mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
+página en su lugar.
 
 La clave secreta de la wallet se genera en la máquina, queda en
 `~/.setareh/agent.env` y nunca sale del proceso local. Detalle en la
