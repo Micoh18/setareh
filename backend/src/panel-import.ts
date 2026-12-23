@@ -339,6 +339,11 @@ export function parseImportFile(text: string): ParsedImport {
   if (records.length === 0) return stop("El archivo está vacío.");
   if (records.length - 1 > IMPORT_LIMITS.maxRows) return stop(`El archivo tiene ${records.length - 1} filas y el máximo es ${IMPORT_LIMITS.maxRows}. Impórtalo en partes.`);
   const format = detectFormat(records[0]);
+  // Shopify's other export, one menu away from the right one: it has the stock but no prices.
+  const header = records[0].map((name) => name.trim().toLowerCase());
+  if (!format && header.includes("handle") && header.some((name) => name.startsWith("on hand") || name.startsWith("available"))) {
+    return stop("Este es el archivo de inventario de Shopify: trae el stock, pero no los precios. Necesitamos el de productos.", ["En el administrador de Shopify entra a Productos, presiona Exportar y sube ese archivo: trae los precios y también el stock."]);
+  }
   if (!format) return stop(UNRECOGNIZED, [`La primera fila del archivo debe ser la de los nombres de columna. La plantilla de Setareh usa: ${TEMPLATE_HEADER}.`]);
   const layout = format === "shopify" ? readShopify(records) : format === "woocommerce" ? readWooCommerce(records) : readTemplate(records);
 

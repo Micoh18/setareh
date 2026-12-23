@@ -558,7 +558,7 @@ test("the home page: store, network in plain words, shortened payout address, ca
     assert.match(home, /Tu catálogo no se actualiza hace 15 días/);
     assert.match(home, /1 variante activa está en 0 y no se puede comprar/);
     assert.match(home, /PRUEBA · NO DESPACHAR/);
-    assert.match(home, /Ver los 1 pedidos/);
+    assert.match(home, /Ver el pedido/);
     // Thirteen days: inside the limit.
     raw.prepare("UPDATE panel_catalog_state SET updated_at = ? WHERE merchant_id = ?").run(new Date(Date.now() - 13 * 24 * 60 * 60_000).toISOString(), A);
     assert.doesNotMatch((await client.open("/panel")).html, /no se actualiza hace/);

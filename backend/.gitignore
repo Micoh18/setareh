@@ -10,3 +10,7 @@ evidencia/
 
 # Deployment configuration lives only on the operator's machine.
 fly.toml
+
+# Every variant of the buyer wallet file, not only agent.env itself.
+agent.env.*
+!agent.env.example

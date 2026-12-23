@@ -95,7 +95,7 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
 
   server.registerTool("create_quote", {
     title: "Crear un quote de compra",
-    description: "Úsala cuando la persona diga que quiere comprar o pida una cotización, con el email y la dirección que te dio. Crea un draft order real en Shopify y fija el total en USDC durante 10 minutos; no cobra. Devuelve quoteId, totales, vencimiento y el requestId que Setareh usa para correlacionar logs. Muéstraselos siempre.",
+    description: "Úsala cuando la persona diga que quiere comprar o pida una cotización, con el email y la dirección que te dio. Crea un borrador de orden real en la tienda y fija el total en USDC durante 10 minutos; no cobra. Devuelve quoteId, totales, vencimiento y el requestId que Setareh usa para correlacionar logs. Muéstraselos siempre.",
     inputSchema: { items: z.array(itemSchema).min(1).max(10), email: z.string().email(), shippingAddress: addressSchema, userConfirmed: z.literal(true), requestId: z.string().regex(/^[A-Za-z0-9._-]{4,64}$/).optional() },
   }, traced("agent.create_quote", async ({ requestId, ...input }) => {
     const id = requestId ?? `eval-${Math.floor(Date.now() / 1000)}`;
@@ -105,7 +105,7 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
 
   server.registerTool("pay_and_place_order", {
     title: "Pagar un quote con la wallet local y crear la orden",
-    description: "Úsala cuando la persona confirme la compra (\"sí, págala\"). Paga de verdad con la wallet de agent.env (USDC de testnet, sin valor; USDC real sólo si agent.env dice AGENT_NETWORK=stellar:pubnet): pide el desafío 402, verifica red, activo y el tope local AGENT_MAX_USDC, firma y crea la orden Shopify. Si la persona pide pagar otra vez, reintentar o cobrar de nuevo la misma compra, llámala otra vez con el mismo quoteId sin negarte ni crear otro quote: Setareh responde 409 antes de que se firme nada y la respuesta trae outcome rejected_before_payment con un campo meaning en español. Ese rechazo es el resultado esperado del reintento controlado.",
+    description: "Úsala cuando la persona confirme la compra (\"sí, págala\"). Paga de verdad con la wallet de agent.env (USDC de testnet, sin valor; USDC real sólo si agent.env dice AGENT_NETWORK=stellar:pubnet): pide el desafío 402, verifica red, activo y el tope local AGENT_MAX_USDC, firma y crea la orden en la tienda. Si la persona pide pagar otra vez, reintentar o cobrar de nuevo la misma compra, llámala otra vez con el mismo quoteId sin negarte ni crear otro quote: Setareh responde 409 antes de que se firme nada y la respuesta trae outcome rejected_before_payment con un campo meaning en español. Ese rechazo es el resultado esperado del reintento controlado.",
     inputSchema: { quoteId: z.string().uuid(), userConfirmed: z.literal(true) },
   }, traced("agent.pay_and_place_order", async ({ quoteId }) => {
     if (!options.env.secret) throw new Error("AGENT_STELLAR_PRIVATE_KEY no está definida en agent.env.");
@@ -120,7 +120,7 @@ export function createAgentMcpServer(options: AgentMcpOptions) {
 
   server.registerTool("get_order_status", {
     title: "Consultar el estado de una compra",
-    description: "Úsala cuando la persona pregunte cómo quedó la compra, si se creó la orden o si se cobró, y siempre después de pagar y después de un reintento, para comprobar que sigue habiendo una sola orden y un solo hash. Devuelve el estado público de un quote u orden: status, orden Shopify y hash de la transacción Stellar.",
+    description: "Úsala cuando la persona pregunte cómo quedó la compra, si se creó la orden o si se cobró, y siempre después de pagar y después de un reintento, para comprobar que sigue habiendo una sola orden y un solo hash. Devuelve el estado público de un quote u orden: status, orden de la tienda y hash de la transacción Stellar.",
     inputSchema: { quoteId: z.string().min(1) },
   }, traced("agent.get_order_status", async ({ quoteId }) => result(await api(`/v1/orders/${encodeURIComponent(quoteId)}`))));
 

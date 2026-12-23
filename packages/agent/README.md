@@ -1,7 +1,7 @@
 # setareh-agent
 
 Agente comprador de [Setareh](https://docs.setareh.site/) para Claude Code y
-cualquier cliente MCP: busca en una tienda Shopify conectada a Setareh, fija
+cualquier cliente MCP: busca en una tienda conectada a Setareh, fija
 una cotización y la paga en USDC sobre Stellar con x402, firmando con una
 wallet que vive sólo en tu computador.
 
@@ -20,7 +20,7 @@ Fija siempre la versión. En Windows, desde PowerShell, escribe `npx.cmd` en
 vez de `npx`.
 
 ```sh
-npx -y setareh-agent@0.3.4 init
+npx -y setareh-agent@0.3.5 init
 ```
 
 Prepara la máquina y se puede repetir sin riesgo: una segunda corrida usa la
@@ -38,20 +38,28 @@ misma wallet y deja un solo registro.
    ruta, muestra la dirección para el [faucet de Circle](https://faucet.circle.com/)
    y espera a que llegue el saldo (Enter para saltar; `--skip-usdc` para no
    esperar).
-5. Registra el servidor MCP en Claude Code a nivel de usuario, con esta
-   misma versión (`--no-claude` lo omite y muestra el comando).
-6. Termina con el mismo chequeo que `check`.
+5. Copia el agente a `~/.setareh/agent/<versión>` y crea el comando
+   `setareh-agent` en `~/.local/bin`, para usarlo desde cualquier carpeta en
+   una terminal nueva. Si esa carpeta no está en el `PATH`, la agrega (en
+   macOS y Linux, una línea en el archivo de inicio de tu shell; en Windows,
+   en el `Path` de tu usuario). `--no-path` no toca el `PATH`.
+6. Registra el servidor MCP en Claude Code a nivel de usuario, con la ruta
+   completa de esa copia: no depende del `PATH` ni de la caché de npm
+   (`--no-claude` lo omite y muestra el comando).
+7. Termina con el mismo chequeo que `check`.
 
 ```sh
-npx -y setareh-agent@0.3.4 check
+npx -y setareh-agent@0.3.5 check
 ```
 
-Revisa Node, el archivo de configuración, el servicio, la clave de agente y
-la wallet (cuenta, XLM, trustline y USDC). No firma ni paga nada. Sale con
+Revisa Node, el archivo de configuración, el servicio, la clave de agente,
+la wallet (cuenta, XLM, trustline y USDC) y que el registro en Claude Code
+apunte a archivos que existen. Después de `init` también se puede escribir
+`setareh-agent check`. No firma ni paga nada. Sale con
 código distinto de cero si algo falta; `--json` entrega el informe crudo.
 
 ```sh
-npx -y setareh-agent@0.3.4 mcp
+npx -y setareh-agent@0.3.5 mcp
 ```
 
 El servidor MCP por `stdio`, con siete herramientas: `check_setup`,

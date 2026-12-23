@@ -267,3 +267,10 @@ test("the catalog download neutralizes names a spreadsheet would run as a formul
   assert.deepEqual(cli.errors, []);
   assert.deepEqual(cli.rows.map((row) => [row.sku, row.product, row.variant]), expected);
 });
+
+test("Shopify's inventory export is recognized as the wrong file, and the message names the right one", () => {
+  const result = parseImportFile(["Handle,Title,Option1 Name,Option1 Value,SKU,Location,Committed (not editable),Available (not editable),On hand (current),On hand (new)", 'mate,Mate,Title,Default Title,"",Bodega,0,3,3,'].join("\n"));
+  assert.ok(!result.ok);
+  assert.match(result.message, /inventario/);
+  assert.match(result.details.join(" "), /Productos.*Exportar/);
+});

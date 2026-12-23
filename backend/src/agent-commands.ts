@@ -1,8 +1,10 @@
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { AGENT_PACKAGE_NAME, agentVersion, npxCommand } from "./agent-package.js";
+import { homedir } from "node:os";
+import { placeAgent, registrationCheck, registrationStatus } from "./agent-install.js";
+import { AGENT_PACKAGE_NAME, agentPackageRoot, agentVersion, npxCommand } from "./agent-package.js";
 import { startAgentMcp } from "./agent-mcp.js";
-import { horizonLedger, runInit, systemClaude, formatReport } from "./agent-setup.js";
+import { horizonLedger, MCP_SERVER_NAME, runInit, systemClaude, formatReport } from "./agent-setup.js";
 import { checkSetup, loadAgentEnv, redactSecret } from "./agent-wallet.js";
 
 /** The three subcommands of `setareh-agent`: init, check and mcp. Returns the process exit code. */
@@ -10,9 +12,11 @@ import { checkSetup, loadAgentEnv, redactSecret } from "./agent-wallet.js";
 const USAGE = () => `${AGENT_PACKAGE_NAME} ${agentVersion()} · agente comprador de Setareh (Stellar testnet)
 
 Uso:
-  ${npxCommand("init")} [--key sak_…] [--skip-usdc] [--no-claude]
+  ${npxCommand("init")} [--key sak_…] [--skip-usdc] [--no-claude] [--no-path]
       Crea la wallet de prueba y ~/.setareh/agent.env, guarda la clave de agente,
-      consigue XLM y USDC de prueba y registra el agente en Claude Code.
+      consigue XLM y USDC de prueba, instala el agente en ~/.setareh/agent, crea el
+      comando ${AGENT_PACKAGE_NAME} en ~/.local/bin y lo registra en Claude Code.
+      --no-path no toca el PATH: crea el comando pero no agrega ~/.local/bin.
   ${npxCommand("check")} [--json]
       Revisa que todo esté listo. No firma ni paga nada.
   ${npxCommand("mcp")}
@@ -75,6 +79,18 @@ async function init(args: string[]) {
       ask: io?.ask ?? (async () => ""),
       askSecret: io?.askSecret,
       waitForEnter: io?.waitForEnter ?? (() => ({ pressed: new Promise<void>(() => undefined), cancel: () => undefined })),
+      place: (envFile) => placeAgent({
+        packageRoot: agentPackageRoot(),
+        version: agentVersion(),
+        home: homedir(),
+        platform: process.platform,
+        execPath: process.execPath,
+        pathEnv: process.env.PATH ?? process.env.Path,
+        shell: process.env.SHELL,
+        zdotdir: process.env.ZDOTDIR,
+        envFile,
+        updatePath: !flag(args, "--no-path"),
+      }),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
     // Same exit code as `check`: the last lines already say what is missing and what to run next.
@@ -86,7 +102,14 @@ async function init(args: string[]) {
 
 async function check(args: string[]) {
   const env = loadAgentEnv();
-  const report = await checkSetup(env);
+  let report = await checkSetup(env);
+  // Only from the installed package: a clone registers through the repository's .mcp.json instead.
+  // Without ~/.claude.json there is no Claude Code to check; the other lines already say what to do.
+  const registration = agentPackageRoot() ? registrationStatus({ home: homedir(), configDir: process.env.CLAUDE_CONFIG_DIR, name: MCP_SERVER_NAME }) : undefined;
+  if (registration) {
+    const line = registrationCheck(registration);
+    report = { ...report, ok: report.ok && line.ok, checks: [...report.checks, line] };
+  }
   if (flag(args, "--json")) process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   else {
     process.stdout.write(`Setareh · agente comprador ${agentVersion()} · ${env.file}\n\n`);
