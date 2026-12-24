@@ -19,13 +19,16 @@ export const npm = (args, cwd) => (windows
   ? execFileSync(["npm", ...args].map(quote).join(" "), { ...options, cwd, shell: true })
   : execFileSync("npm", args, { ...options, cwd }));
 
+/** Source maps and type declarations: over half of the files, and Node never reads them when the agent runs. */
+const UNUSED_AT_RUNTIME = /\.map$|\.d\.[cm]?ts$/;
+
 export function packRelease(destination) {
   execFileSync(process.execPath, [join(root, "scripts/build.mjs")], { stdio: ["ignore", process.stderr, "inherit"] });
   const staging = mkdtempSync(join(tmpdir(), "setareh-agent-pack-"));
   try {
     const { scripts: _scripts, overrides: _overrides, devDependencies: _dev, ...manifest } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     writeFileSync(join(staging, "package.json"), `${JSON.stringify({ ...manifest, files: ["dist"], bundleDependencies: Object.keys(manifest.dependencies) }, null, 2)}\n`);
-    for (const entry of ["dist", "node_modules", "README.md"]) cpSync(join(root, entry), join(staging, entry), { recursive: true, verbatimSymlinks: true });
+    for (const entry of ["dist", "node_modules", "README.md"]) cpSync(join(root, entry), join(staging, entry), { recursive: true, verbatimSymlinks: true, filter: (path) => !UNUSED_AT_RUNTIME.test(path) });
     mkdirSync(destination, { recursive: true });
     const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--pack-destination", destination], staging));
     return { tarball: join(destination, filename), files: files.map((file) => file.path) };
