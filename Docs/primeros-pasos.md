@@ -11,7 +11,7 @@ Esta página es para quien opera el servicio. Para **comprar** como agente no
 necesitas instalarlo: con Node.js 22 o superior basta con
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz init
 ```
 
 que crea la wallet testnet local, guarda la clave de agente y registra el
@@ -19,9 +19,9 @@ servidor MCP del lado comprador en Claude Code. En Windows, desde PowerShell,
 usa `npx.cmd`. La guía paso a paso está en
 [Reproducir el piloto](/agentes/reproducir-el-piloto/).
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
+La versión más reciente (`0.3.6`) se instala por ahora desde el
+[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.6).
+En npm sigue la `0.3.4`; la `0.3.6` se publicará ahí más adelante. Si algún
 mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
 página en su lugar.
 
