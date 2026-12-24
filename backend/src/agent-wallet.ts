@@ -221,11 +221,18 @@ export async function payQuote(input: { apiUrl: string; quoteId: string; secret:
     spendControls: { maxAmountPerPayment: `$${input.maxUsdc}` },
   });
   let response: Response;
+  let requests = 0;
+  const counted = ((...args: Parameters<typeof fetch>) => { requests += 1; return fetchImpl(...args); }) as typeof fetch;
   try {
     // Setareh answers a paid request in about ten seconds. Without a limit, an answer lost on the way
     // leaves the person waiting until some proxy closes the connection, a minute or more later.
-    response = await wrapFetchWithPayment(fetchImpl, client)(endpoint, { ...request, signal: AbortSignal.timeout(PAID_REQUEST_TIMEOUT_MS) });
+    response = await wrapFetchWithPayment(counted, client)(endpoint, { ...request, signal: AbortSignal.timeout(PAID_REQUEST_TIMEOUT_MS) });
   } catch (error) {
+    // The SDK simulates the transfer before signing it. When that fails (typically, not enough USDC)
+    // no signed request ever left, so there is no charge to look for and nothing to warn about.
+    if (requests < 2 && error instanceof Error && error.message.startsWith("Failed to create payment payload")) {
+      return { outcome: "refused_locally", message: error.message, meaning: /insufficient balance/i.test(error.message) ? NO_BALANCE : describePayOutcome("refused_locally") };
+    }
     // The signed request may have reached Setareh and settled even though no answer came back
     // (a dropped connection reads as "fetch failed"). Ask Setareh what happened to the quote before
     // answering: an order that exists is a purchase that worked, not a failure to explain.
@@ -239,6 +246,7 @@ export async function payQuote(input: { apiUrl: string; quoteId: string; secret:
   return { outcome: "created", httpStatus: response.status, order: await response.json() };
 }
 
+const NO_BALANCE = "La wallet no tiene USDC suficiente para pagar este quote, así que no firmó nada: no se movió USDC ni se creó ninguna orden. Carga USDC en la wallet y paga el mismo quote si no ha vencido.";
 const PAID_REQUEST_TIMEOUT_MS = 45_000;
 const LOST_ANSWER_CHECKS = 8;
 const LOST_ANSWER_WAIT_MS = 4_000;

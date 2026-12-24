@@ -1,6 +1,6 @@
 {
   "name": "setareh-agent",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Agente comprador de Setareh para Claude Code: wallet Stellar testnet local, pagos x402 en USDC y servidor MCP.",
   "license": "MIT",
   "type": "module",
@@ -32,7 +32,9 @@
     "build": "node scripts/build.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
     "prepack": "npm run build",
-    "smoke:pack": "node scripts/smoke-pack.mjs"
+    "smoke:pack": "node scripts/smoke-pack.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
+    "prepublishOnly": "node scripts/pack-release.mjs --refuse-publish"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",

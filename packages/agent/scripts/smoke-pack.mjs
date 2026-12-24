@@ -1,28 +1,24 @@
 // Packs the agent, installs the tarball into an empty temporary folder (as npx would) and runs
 // `check` there with no configuration. It must fail on the missing agent.env with a readable
 // message; an import error or a crash means the tarball is missing a file or a dependency.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { npm, packRelease } from "./pack-release.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
-// On Windows npm is a .cmd shim that only starts through a shell, which takes one command string.
-const quote = (arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg);
-const npm = (args, cwd) => (windows
-  ? execFileSync(["npm", ...args].map(quote).join(" "), { cwd, encoding: "utf8", shell: true })
-  : execFileSync("npm", args, { cwd, encoding: "utf8" }));
-
-const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--pack-destination", tmpdir()], root));
-const tarball = join(tmpdir(), filename);
-console.log(`packed ${filename}:\n${files.map((file) => `  ${file.path}`).join("\n")}`);
+const { tarball, files } = packRelease(mkdtempSync(join(tmpdir(), "setareh-agent-tarball-")));
+const own = files.filter((file) => !file.startsWith("node_modules/"));
+console.log(`packed ${tarball}, ${files.length - own.length} files of bundled dependencies and:\n${own.map((file) => `  ${file}`).join("\n")}`);
 
 const directory = mkdtempSync(join(tmpdir(), "setareh-agent-smoke-"));
 try {
   writeFileSync(join(directory, "package.json"), "{\"private\":true}\n");
   npm(["install", "--no-audit", "--no-fund", tarball], directory);
+  // The lockfile's audit is not enough: npm resolves a dependency's own dependencies again on the
+  // buyer's machine. This audits what was really installed (a finding makes npm exit non-zero).
+  npm(["audit", "--omit=dev"], directory);
   const bin = join(directory, "node_modules", ".bin", windows ? "setareh-agent.cmd" : "setareh-agent");
   const env = { ...process.env, SETAREH_AGENT_ENV_FILE: join(directory, "no-existe.env"), SETAREH_API_URL: "http://127.0.0.1:9" };
   const run = spawnSync(windows ? `"${bin}" check` : bin, windows ? [] : ["check"], { cwd: directory, env, encoding: "utf8", shell: windows, timeout: 120_000 });
@@ -35,5 +31,5 @@ try {
   console.log("smoke: the installed tarball runs and reports the missing configuration.");
 } finally {
   rmSync(directory, { recursive: true, force: true });
-  rmSync(tarball, { force: true });
+  rmSync(dirname(tarball), { recursive: true, force: true });
 }

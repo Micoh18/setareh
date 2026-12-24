@@ -20,7 +20,7 @@ Fija siempre la versión. En Windows, desde PowerShell, escribe `npx.cmd` en
 vez de `npx`.
 
 ```sh
-npx -y setareh-agent@0.3.5 init
+npx -y setareh-agent@0.3.6 init
 ```
 
 Prepara la máquina y se puede repetir sin riesgo: una segunda corrida usa la
@@ -49,7 +49,7 @@ misma wallet y deja un solo registro.
 7. Termina con el mismo chequeo que `check`.
 
 ```sh
-npx -y setareh-agent@0.3.5 check
+npx -y setareh-agent@0.3.6 check
 ```
 
 Revisa Node, el archivo de configuración, el servicio, la clave de agente,
@@ -59,7 +59,7 @@ apunte a archivos que existen. Después de `init` también se puede escribir
 código distinto de cero si algo falta; `--json` entrega el informe crudo.
 
 ```sh
-npx -y setareh-agent@0.3.5 mcp
+npx -y setareh-agent@0.3.6 mcp
 ```
 
 El servidor MCP por `stdio`, con siete herramientas: `check_setup`,
