@@ -32,7 +32,9 @@
     "build": "node scripts/build.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
     "prepack": "npm run build",
-    "smoke:pack": "node scripts/smoke-pack.mjs"
+    "smoke:pack": "node scripts/smoke-pack.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
+    "prepublishOnly": "node scripts/pack-release.mjs --refuse-publish"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",
@@ -42,14 +44,6 @@
     "dotenv": "17.4.2",
     "zod": "4.6.7"
   },
-  "bundleDependencies": [
-    "@modelcontextprotocol/server",
-    "@stellar/stellar-sdk",
-    "@x402/fetch",
-    "@x402/stellar",
-    "dotenv",
-    "zod"
-  ],
   "overrides": {
     "axios": "1.22.0"
   }

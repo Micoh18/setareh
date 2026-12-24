@@ -1,24 +1,16 @@
 // Packs the agent, installs the tarball into an empty temporary folder (as npx would) and runs
 // `check` there with no configuration. It must fail on the missing agent.env with a readable
 // message; an import error or a crash means the tarball is missing a file or a dependency.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { npm, packRelease } from "./pack-release.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
-// On Windows npm is a .cmd shim that only starts through a shell, which takes one command string.
-const quote = (arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg);
-const npm = (args, cwd) => (windows
-  ? execFileSync(["npm", ...args].map(quote).join(" "), { cwd, encoding: "utf8", shell: true, maxBuffer: 64 * 1024 * 1024 })
-  : execFileSync("npm", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
-
-const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--pack-destination", tmpdir()], root));
-const tarball = join(tmpdir(), filename);
-const own = files.filter((file) => !file.path.startsWith("node_modules/"));
-console.log(`packed ${filename}, ${files.length - own.length} files of bundled dependencies and:\n${own.map((file) => `  ${file.path}`).join("\n")}`);
+const { tarball, files } = packRelease(mkdtempSync(join(tmpdir(), "setareh-agent-tarball-")));
+const own = files.filter((file) => !file.startsWith("node_modules/"));
+console.log(`packed ${tarball}, ${files.length - own.length} files of bundled dependencies and:\n${own.map((file) => `  ${file}`).join("\n")}`);
 
 const directory = mkdtempSync(join(tmpdir(), "setareh-agent-smoke-"));
 try {
@@ -39,5 +31,5 @@ try {
   console.log("smoke: the installed tarball runs and reports the missing configuration.");
 } finally {
   rmSync(directory, { recursive: true, force: true });
-  rmSync(tarball, { force: true });
+  rmSync(dirname(tarball), { recursive: true, force: true });
 }
