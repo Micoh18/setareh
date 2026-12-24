@@ -12,17 +12,21 @@ const windows = process.platform === "win32";
 // On Windows npm is a .cmd shim that only starts through a shell, which takes one command string.
 const quote = (arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg);
 const npm = (args, cwd) => (windows
-  ? execFileSync(["npm", ...args].map(quote).join(" "), { cwd, encoding: "utf8", shell: true })
-  : execFileSync("npm", args, { cwd, encoding: "utf8" }));
+  ? execFileSync(["npm", ...args].map(quote).join(" "), { cwd, encoding: "utf8", shell: true, maxBuffer: 64 * 1024 * 1024 })
+  : execFileSync("npm", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
 
 const [{ filename, files }] = JSON.parse(npm(["pack", "--json", "--pack-destination", tmpdir()], root));
 const tarball = join(tmpdir(), filename);
-console.log(`packed ${filename}:\n${files.map((file) => `  ${file.path}`).join("\n")}`);
+const own = files.filter((file) => !file.path.startsWith("node_modules/"));
+console.log(`packed ${filename}, ${files.length - own.length} files of bundled dependencies and:\n${own.map((file) => `  ${file.path}`).join("\n")}`);
 
 const directory = mkdtempSync(join(tmpdir(), "setareh-agent-smoke-"));
 try {
   writeFileSync(join(directory, "package.json"), "{\"private\":true}\n");
   npm(["install", "--no-audit", "--no-fund", tarball], directory);
+  // The lockfile's audit is not enough: npm resolves a dependency's own dependencies again on the
+  // buyer's machine. This audits what was really installed (a finding makes npm exit non-zero).
+  npm(["audit", "--omit=dev"], directory);
   const bin = join(directory, "node_modules", ".bin", windows ? "setareh-agent.cmd" : "setareh-agent");
   const env = { ...process.env, SETAREH_AGENT_ENV_FILE: join(directory, "no-existe.env"), SETAREH_API_URL: "http://127.0.0.1:9" };
   const run = spawnSync(windows ? `"${bin}" check` : bin, windows ? [] : ["check"], { cwd: directory, env, encoding: "utf8", shell: windows, timeout: 120_000 });

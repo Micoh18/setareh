@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Keypair } from "@stellar/stellar-sdk";
 import { USDC_PUBNET_ADDRESS, USDC_TESTNET_ADDRESS } from "@x402/stellar";
+import { ExactStellarScheme } from "@x402/stellar/exact/client";
 import { checkSetup, payQuote } from "./agent-wallet.js";
 import { PUBNET, TESTNET } from "./networks.js";
 
@@ -91,4 +92,27 @@ test("agent: when no order shows up after a lost answer, it says so with the cau
   assert.equal(outcome.outcome, "failed_after_payment_attempt");
   assert.match("message" in outcome ? outcome.message : "", /fetch failed \(ECONNRESET\); último estado del quote: payment_submitted/);
   assert.match("meaning" in outcome ? outcome.meaning ?? "" : "", /No pagues de nuevo ni pidas otro quote/);
+});
+
+test("agent: a wallet without enough USDC never signs, and the answer says so at once instead of warning about a charge", async () => {
+  const secret = Keypair.random().secret();
+  // Setareh answers both unpaid requests with the challenge; the simulation of the transfer is what fails.
+  let posts = 0;
+  const unpaidOnly = (async (input: string | URL | Request, init?: RequestInit) => {
+    posts += 1;
+    if (posts > 2) throw new Error("a signed request must not leave");
+    return challengeThenDrop(() => ({})).fetchImpl(input, init);
+  }) as typeof fetch;
+  const original = ExactStellarScheme.prototype.createPaymentPayload;
+  ExactStellarScheme.prototype.createPaymentPayload = async () => { throw new Error("Stellar account G… has insufficient balance for asset C…"); };
+  try {
+    const waits: number[] = [];
+    const outcome = await payQuote({ apiUrl: "https://api.example.test", quoteId: "11111111-1111-4111-8111-111111111111", secret, maxUsdc: 20, fetchImpl: unpaidOnly, sleep: async (ms) => { waits.push(ms); } });
+    assert.equal(outcome.outcome, "refused_locally");
+    assert.match("meaning" in outcome ? outcome.meaning ?? "" : "", /no tiene USDC suficiente.*no firmó nada/);
+    assert.equal(waits.length, 0, "it did not go looking for a charge");
+    assert.equal(posts, 2);
+  } finally {
+    ExactStellarScheme.prototype.createPaymentPayload = original;
+  }
 });

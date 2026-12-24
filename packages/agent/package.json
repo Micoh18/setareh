@@ -1,6 +1,6 @@
 {
   "name": "setareh-agent",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Agente comprador de Setareh para Claude Code: wallet Stellar testnet local, pagos x402 en USDC y servidor MCP.",
   "license": "MIT",
   "type": "module",
@@ -42,6 +42,14 @@
     "dotenv": "17.4.2",
     "zod": "4.6.7"
   },
+  "bundleDependencies": [
+    "@modelcontextprotocol/server",
+    "@stellar/stellar-sdk",
+    "@x402/fetch",
+    "@x402/stellar",
+    "dotenv",
+    "zod"
+  ],
   "overrides": {
     "axios": "1.22.0"
   }
