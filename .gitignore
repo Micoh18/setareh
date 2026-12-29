@@ -21,3 +21,7 @@ packages/brand/node_modules/
 
 # Isolated working copies used while building in parallel.
 .claude/worktrees/
+
+# Claves locales por red (.env.pubnet y similares)
+backend/.env.*
+!backend/.env.example

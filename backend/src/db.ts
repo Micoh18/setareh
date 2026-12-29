@@ -527,6 +527,14 @@ export class SetarehDatabase {
     return this.db.prepare("UPDATE merchant SET network = ? WHERE id = ?").run(network, id).changes === 1;
   }
 
+  /**
+   * Operator-only: moves a store to a network and to the payout account it uses there, in one write, so no
+   * quote is ever priced on the new network with the old account.
+   */
+  setMerchantNetworkAndPayout(id: string, network: string, stellarRecipient: string) {
+    return this.db.prepare("UPDATE merchant SET network = ?, stellar_recipient = ?, configured_by = 'owner' WHERE id = ?").run(network, stellarRecipient, id).changes === 1;
+  }
+
   /** Operator-side display name, for a store left with its technical id as name. Pins it against the environment. */
   setMerchantName(id: string, name: string) {
     return this.db.prepare("UPDATE merchant SET name = ?, name_set_by_operator = 1 WHERE id = ?").run(name, id).changes === 1;

@@ -229,6 +229,50 @@ test("activation: refused without --confirm, without a pubnet account, without a
   } finally { restore(); await run.close(); }
 });
 
+test("activation with --payout: the new account is checked on pubnet and saved with the network in one step; refused attempts change nothing", async () => {
+  const lines: string[] = [];
+  const restore = captureLogs((line) => lines.push(line));
+  const run = await harness();
+  try {
+    run.database.setMerchantNetwork("tienda-canario", TESTNET); // the harness leaves it on pubnet; its 3 USDC product fits the cap
+    const payout = Keypair.random().publicKey();
+    const base = { db: run.database, config: run.config, merchantId: "tienda-canario", target: PUBNET, confirm: "tienda-canario", operator: "operador-prueba", probes: okProbes, payout };
+    await assert.rejects(switchMerchantNetwork({ ...base, checkRecipient: okRecipient }), /payout account of a Shopify store is set by its owner/);
+    // The harness's stores are Shopify ones; this one is not until it has moved.
+    const setPlatform = (platform: string) => {
+      const raw = new DatabaseSync(run.config.databasePath);
+      raw.prepare("UPDATE merchant SET platform = ? WHERE id = 'tienda-canario'").run(platform);
+      raw.close();
+    };
+    setPlatform("woocommerce");
+    const before = run.database.getMerchant("tienda-canario")!;
+    await assert.rejects(switchMerchantNetwork({ ...base, checkRecipient: async () => ({ ok: false, reason: "no_usdc_trustline" }) }), /no_usdc_trustline/);
+    await assert.rejects(switchMerchantNetwork({ ...base, confirm: undefined, checkRecipient: okRecipient }), /--confirm tienda-canario/);
+    await assert.rejects(switchMerchantNetwork({ ...base, payout: "no-es-una-direccion" }), /invalid_address/);
+    await assert.rejects(switchMerchantNetwork({ ...base, payout: "" }), /invalid_address/, "an empty account is not the old one");
+    assert.deepEqual(run.database.getMerchant("tienda-canario"), before, "no refused attempt touched the store");
+
+    const asked: unknown[] = [];
+    const report = await switchMerchantNetwork({ ...base, checkRecipient: async (address, network) => { asked.push([address, network]); return { ok: true }; } });
+    assert.deepEqual(asked, [[payout, PUBNET]], "only the new account is checked, and only on pubnet");
+    assert.equal(report.payoutChanged, true);
+    const after = run.database.getMerchant("tienda-canario")!;
+    assert.deepEqual({ network: after.network, payout: after.stellarRecipient }, { network: PUBNET, payout });
+    const audit = logEntries(lines).find((entry) => entry.event === "merchant.payout_changed");
+    assert.deepEqual({ level: audit?.level, merchantId: audit?.merchantId, operator: audit?.operator }, { level: "warn", merchantId: "tienda-canario", operator: "operador-prueba" });
+
+    await assert.rejects(switchMerchantNetwork({ ...base, payout: Keypair.random().publicKey(), checkRecipient: okRecipient }), /already on stellar:pubnet/);
+    assert.equal(run.database.getMerchant("tienda-canario")?.stellarRecipient, payout);
+
+    setPlatform("shopify"); // the harness's product is a Shopify one
+    const app = await run.start();
+    const quoted = await app.quote("tienda-canario");
+    assert.equal(quoted.status, 201, await quoted.clone().text());
+    const accepted = challengeOf(await app.unpaid(await quoteIdOf(quoted))).accepts[0];
+    assert.deepEqual({ network: accepted.network, payTo: accepted.payTo }, { network: PUBNET, payTo: payout }, "buyers are asked to pay the new account");
+  } finally { restore(); await run.close(); }
+});
+
 test("kill-switch: new quotes go to testnet at once, an unpaid pubnet quote can no longer be paid, a pubnet payment in flight finishes on pubnet with one order", async () => {
   const run = await harness();
   try {

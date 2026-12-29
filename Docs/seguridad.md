@@ -205,7 +205,7 @@ los topes de la red principal no suben.
 | `npm run audit:prod` fallaba por `ws` | [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) | El paso "Auditar dependencias de producción" de la CI | Cerrada |
 | El checklist estaba desactualizado en el commit revisado | [PR #35](https://github.com/Micoh18/setareh/pull/35) | No aplica | Cerrada |
 | Fallo intermitente de la primera corrida de `npm test` | Ninguno | No aplica | **Abierta.** No se ha reproducido en la prueba que señaló el revisor |
-| P7 y P16: nunca ejecutados contra la red principal | Ninguno | No aplica | **Abierta** hasta el ensayo en la red principal, que depende de un veredicto favorable |
+| P7 y P16: nunca ejecutados contra la red principal | Ninguno | No aplica | **Abierta** hasta el ensayo en la red principal, que el fundador decidió hacer antes de la revisión externa, con los topes sin subir (ver [Red y kill-switch](/operaciones/red-y-kill-switch/)) |
 
 Fuera del informe, y también necesario para subir los topes: la tasa de cambio
 con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) y [`d4cdd44`](https://github.com/Micoh18/setareh/commit/d4cdd44afe68dac49e783902443d42c9130b7f08); `fx.test.ts`, 18 pruebas, y `pubnet.test.ts`:

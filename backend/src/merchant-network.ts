@@ -27,6 +27,8 @@ export type NetworkSwitchInput = {
   target: string;
   /** Must repeat the merchant id to move a store to pubnet. Ignored on the way back to testnet. */
   confirm?: string;
+  /** The payout account the store uses on pubnet, when it is not the one it has on testnet. Checked on pubnet. */
+  payout?: string;
   operator?: string;
   checkRecipient?: RecipientChecker;
   probes?: PubnetProbes;
@@ -35,7 +37,7 @@ export type NetworkSwitchInput = {
 /** What the command prints. Fields that do not apply to a direction are absent. */
 export type NetworkSwitchReport = {
   changed: boolean; merchantId: string; from: string; network: StellarNetwork; operator: string; at?: string;
-  valueNotice?: string; effectiveCaps?: ReturnType<typeof effectiveCaps>; checks?: Record<string, unknown>; killSwitch?: string;
+  payoutChanged?: boolean; valueNotice?: string; effectiveCaps?: ReturnType<typeof effectiveCaps>; checks?: Record<string, unknown>; killSwitch?: string;
   pubnetQuotes?: { inFlightStillVerifiedOnPubnet: number; unpaidNowRefused: number }; payoutOnTestnet?: string; status?: string; warning?: string;
 };
 
@@ -135,22 +137,29 @@ export async function switchMerchantNetwork(input: NetworkSwitchInput): Promise<
   if (!gate.open) throw new Error(`Refused: ${gate.detail}`);
   // Real money is never priced with the configured number: without a live rate every quote of this store would be refused.
   if (config.fx?.mode !== "live") throw new Error("Refused: SETAREH_FX_MODE is not live. A store on stellar:pubnet is quoted only with a live CLP/USDC rate; set SETAREH_FX_MODE=live, restart the service and check it with doctor -- --verify.");
+  if (input.payout !== undefined && merchant.platform === "shopify") throw new Error("Refused: the payout account of a Shopify store is set by its owner on the setup page, never by this command.");
+  if (input.payout !== undefined && from === PUBNET) throw new Error(`Refused: this store is already on stellar:pubnet. Its payout account changes with a setup link: npm run merchant -- setup-link ${merchant.id}`);
+  const payout = input.payout ?? merchant.stellarRecipient;
   if (!merchant.stellarRecipient || merchant.maxOrderUsdc === null || merchant.maxDayUsdc === null) throw new Error("Refused: this store has not finished its setup (payout address and caps).");
   if (merchant.status !== "active") throw new Error(`Refused: the store is ${merchant.status}.`);
   if (from === PUBNET) return { changed: false, merchantId: merchant.id, from, network: PUBNET, operator, effectiveCaps: effectiveCaps(merchant) };
 
-  const recipient = await (input.checkRecipient ?? createNetworkRecipientChecker(config))(merchant.stellarRecipient, PUBNET);
+  const recipient = await (input.checkRecipient ?? createNetworkRecipientChecker(config))(payout, PUBNET);
   if (!recipient.ok) throw new Error(`Refused: the payout account cannot receive pubnet USDC (${recipient.reason}).`);
   const probes = input.probes ?? createPubnetProbes(config);
   const [rpcCheck, horizonCheck, facilitatorCheck] = await Promise.all([probes.rpc(), probes.horizon(), probes.facilitator()]);
   const failed = Object.entries({ rpc: rpcCheck, horizon: horizonCheck, facilitator: facilitatorCheck }).filter(([, result]) => !result.ok);
   if (failed.length) throw new Error(`Refused: pubnet ${failed.map(([name, result]) => `${name}: ${result.detail}`).join("; ")}.`);
 
-  db.setMerchantNetwork(merchant.id, PUBNET);
+  const payoutChanged = payout !== merchant.stellarRecipient;
+  if (payoutChanged) db.setMerchantNetworkAndPayout(merchant.id, PUBNET, payout);
+  else db.setMerchantNetwork(merchant.id, PUBNET);
   log("warn", "merchant.network_changed", { merchantId: merchant.id, from, to: PUBNET, network: PUBNET, action: "activate", operator });
+  if (payoutChanged) log("warn", "merchant.payout_changed", { merchantId: merchant.id, network: PUBNET, action: "recipient_changed", operator });
   return {
     changed: true, merchantId: merchant.id, from, network: PUBNET, valueNotice: valueNotice(PUBNET), operator, at: new Date().toISOString(),
     effectiveCaps: effectiveCaps({ ...merchant, network: PUBNET }),
+    payoutChanged,
     checks: { payoutTrustsPubnetUsdc: true, rpc: rpcCheck.detail, horizon: horizonCheck.detail, facilitator: facilitatorCheck.detail },
     killSwitch: `npm run merchant -- network ${merchant.id} testnet`,
   };
