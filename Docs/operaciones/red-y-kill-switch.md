@@ -90,8 +90,12 @@ nada en Shopify, igual que con los topes propios de la tienda.
 
 ## Activar pubnet en una tienda
 
-No se hace sin la aprobación escrita del revisor de seguridad. Antes del primer
-pago real, el kill-switch se prueba sobre esa misma tienda (paso 5).
+El 25 de diciembre de 2026 el fundador decidió abrir la red principal antes de
+la revisión externa de las correcciones, que sigue pendiente. Antes, esta página
+decía que no se haría sin la aprobación escrita del revisor. Lo que limita el
+riesgo mientras tanto son los topes del código, 5 USDC por orden y 20 por día y
+tienda, que no suben sin esa revisión. Antes de aceptar compras de otras
+personas, el kill-switch se prueba sobre esa misma tienda (paso 5).
 
 1. Configura el entorno y reinicia:
    - `SETAREH_PUBNET=allowed`
@@ -113,15 +117,24 @@ pago real, el kill-switch se prueba sobre esa misma tienda (paso 5).
    facilitador, el RPC y el Horizon de pubnet, y que la tasa en vivo responda
    (`exchangeRate`). Debe terminar con `ok: true`.
 3. La dueña de la tienda crea su cuenta en la red principal con trustline al
-   USDC de Circle, y la pone como dirección de cobro en su página de
-   configuración. La página la valida en la red de la tienda; mientras la tienda
-   esté en testnet, la valida en testnet, así que la cuenta tiene que existir en
+   USDC de Circle. En una tienda nativa o de WooCommerce basta con que exista
+   ahí: el operador la indica con `--payout` en el paso 4. En una de Shopify la
+   dueña la pone en su página de configuración, que la valida en la red de la
+   tienda; mientras la tienda esté en testnet, la cuenta tiene que existir en
    las dos redes.
 4. Mueve la tienda:
 
    ```bash
    node dist/merchant.js network <merchantId> pubnet --confirm <merchantId>
+   # con otra cuenta de cobro para la red principal:
+   node dist/merchant.js network <merchantId> pubnet --confirm <merchantId> --payout <G...>
    ```
+
+   Con `--payout`, la cuenta nueva se comprueba en la red principal y se guarda
+   junto con el cambio de red; si algo falla, no cambia ninguna de las dos. Deja
+   además un log `merchant.payout_changed`. Si esa cuenta no puede recibir USDC
+   de testnet, volver a testnet detiene la tienda (`disabled`); para reactivarla
+   en la red principal, primero `enable` y después este mismo comando.
 
    Antes de cambiar nada comprueba: cerrojo abierto, configuración completa,
    tasa en vivo configurada, tienda activa, cuenta de cobro existente **en pubnet** con trustline al USDC

@@ -21,7 +21,9 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  *   npm run merchant -- limits <merchantId> --order <usdc> --day <usdc>
  *   npm run merchant -- disable <merchantId>     stops new quotes at once; payments in flight still finish
  *   npm run merchant -- enable <merchantId>      only for a store whose setup is complete
- *   npm run merchant -- network <merchantId> pubnet --confirm <merchantId>   real money; see merchant-network.ts
+ *   npm run merchant -- network <merchantId> pubnet --confirm <merchantId> [--payout <G...>]
+ *                                                real money; see merchant-network.ts. --payout sets the account that
+ *                                                receives the pubnet payments, when it is not the testnet one
  *   npm run merchant -- network <merchantId> testnet                        kill-switch: at once, no confirmation
  *   npm run merchant -- rename <merchantId> --name "<name>"
  *                                                the name agents see; same rules as the setup page's name field
@@ -56,7 +58,7 @@ dotenv.config({ path: resolve(dirname(fileURLToPath(import.meta.url)), "../.env"
  * stops applying to it (the start log warns when the two differ). A store owner who goes through the
  * setup page again can still change it, since the form starts from the current name.
  */
-const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | create-woocommerce <id> --name "<name>" --url https://<store> [--credentials-file <path>] [--skip-check] (consumer key and secret on standard input, one per line) | woocommerce-credentials <merchantId> [--credentials-file <path>] [--skip-check] | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId> | panel-link <merchantId> [--minutes <n>] | panel-link <merchantId> --revoke <merchantId>';
+const USAGE = 'Usage: npm run merchant -- list | limits <merchantId> --order <usdc> --day <usdc> | disable <merchantId> | enable <merchantId> | rename <merchantId> --name "<name>" | create-native <id> --name "<name>" | create-woocommerce <id> --name "<name>" --url https://<store> [--credentials-file <path>] [--skip-check] (consumer key and secret on standard input, one per line) | woocommerce-credentials <merchantId> [--credentials-file <path>] [--skip-check] | setup-link <merchantId> | network <merchantId> testnet | network <merchantId> pubnet --confirm <merchantId> [--payout <G...>] | panel-link <merchantId> [--minutes <n>] | panel-link <merchantId> --revoke <merchantId>';
 
 const [command, ...rest] = process.argv.slice(2);
 /** Options that stand alone: what follows one of them is not its value. */
@@ -130,7 +132,10 @@ try {
   } else if (command === "network") {
     const wanted = positional[1];
     if (!target || !wanted) throw new Error(USAGE);
-    const report = await switchMerchantNetwork({ db: database, config, merchantId: target, target: wanted.startsWith("stellar:") ? wanted : `stellar:${wanted}`, confirm: option("confirm") });
+    const payout = option("payout");
+    // A --payout with nothing after it must not open the store with the account it already had.
+    if (rest.includes("--payout") && !payout) throw new Error(USAGE);
+    const report = await switchMerchantNetwork({ db: database, config, merchantId: target, target: wanted.startsWith("stellar:") ? wanted : `stellar:${wanted}`, confirm: option("confirm"), payout });
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else if (command === "rename") {
     const name = option("name");
