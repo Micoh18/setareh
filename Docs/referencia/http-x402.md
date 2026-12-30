@@ -178,9 +178,10 @@ Desde el 20 de octubre de 2026 la API del piloto está publicada en
   hora, porque cada quote crea un draft real en Shopify. Al superar el límite
   responde `429` con `Retry-After`.
 - Los agentes se identifican con una clave ligada a una tienda. No hay WAF.
-  Sigue siendo un entorno de piloto en `stellar:testnet`; no acepta dinero real.
-  El soporte de `stellar:pubnet` existe en el código, apagado: ninguna tienda
-  está en pubnet.
+  Sigue siendo un entorno de piloto. Desde el 29 de diciembre de 2026 una tienda
+  está en `stellar:pubnet` y cobra USDC real, con topes de 5 USDC por orden y 20
+  por día; las demás siguen en `stellar:testnet`. El campo `network` de cada
+  quote dice cuál es.
 
 Durante el desarrollo local, mantén la API en loopback (`127.0.0.1`).
 

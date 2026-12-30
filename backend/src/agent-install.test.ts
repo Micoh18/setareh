@@ -11,10 +11,10 @@ function tempDir() {
 
 /** A package folder the way npx leaves it: manifest, dist/ and its own node_modules/. */
 function fakePackage(parent: string, version: string) {
-  const root = join(parent, "_npx", "abc123", "node_modules", "setareh-agent");
+  const root = join(parent, "_npx", "abc123", "node_modules", "@micoh18", "setareh-agent");
   mkdirSync(join(root, "dist"), { recursive: true });
   mkdirSync(join(root, "node_modules", "dep"), { recursive: true });
-  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "setareh-agent", version }));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@micoh18/setareh-agent", version }));
   writeFileSync(join(root, "dist", "agent-cli.js"), "// cli\n");
   writeFileSync(join(root, "node_modules", "dep", "index.js"), "// dep\n");
   return root;
@@ -55,12 +55,12 @@ test("from npx's own folder the whole install is copied, so hoisted dependencies
     const home = join(directory, "home");
     const packageRoot = fakePackage(directory, "1.2.3");
     const installRoot = join(directory, "_npx", "abc123");
-    writeFileSync(join(installRoot, "package.json"), JSON.stringify({ dependencies: { "setareh-agent": "^1.2.3" } }));
+    writeFileSync(join(installRoot, "package.json"), JSON.stringify({ dependencies: { "@micoh18/setareh-agent": "^1.2.3" } }));
     mkdirSync(join(installRoot, "node_modules", "@stellar", "stellar-sdk"), { recursive: true });
     writeFileSync(join(installRoot, "node_modules", "@stellar", "stellar-sdk", "index.js"), "// hoisted\n");
     const result = installStableCopy({ packageRoot, version: "1.2.3", home, node: "node", run: versionRunner });
     assert.ok(result.ok);
-    assert.equal(result.script, join(stableRoot(home), "1.2.3", "node_modules", "setareh-agent", "dist", "agent-cli.js"));
+    assert.equal(result.script, join(stableRoot(home), "1.2.3", "node_modules", "@micoh18", "setareh-agent", "dist", "agent-cli.js"));
     assert.ok(existsSync(join(stableRoot(home), "1.2.3", "node_modules", "@stellar", "stellar-sdk", "index.js")));
     const again = installStableCopy({ packageRoot, version: "1.2.3", home, node: "node", run: versionRunner });
     assert.ok(again.ok && !again.copied && again.script === result.script, "found again in either layout");

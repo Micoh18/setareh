@@ -170,6 +170,12 @@ estaban para que el informe se pueda leer contra lo que el revisor vio. Lo que
 cambió después está aquí. **Nada de esta tabla ha pasado por una revisión
 externa**, salvo que la fila lo diga.
 
+Desde el 29 de diciembre de 2026 hay una tienda en la red principal, con los
+topes de 5 USDC por orden y 20 por día. Ese día se probó el kill-switch sobre
+ella y se hizo [un pago de ensayo con USDC real](/evidencia/#primer-pago-en-la-red-principal).
+Donde las fichas dicen que nunca hubo una tienda ni un pago en pubnet, describen
+el commit revisado.
+
 | Ítem | Qué cambió | Prueba (`backend/src`) | Qué sigue sin cubrir |
 | --- | --- | --- | --- |
 | P1 | La verificación exige además que la transferencia venga de quien firmó el pago y que haya cerrado después de crearse el quote (con 120 s de tolerancia de reloj). 2026-12-10 | `settlement-worker.test.ts`: las dos "P1: …". Corrido también contra los dos pagos reales de testnet del 8 de diciembre: se verifican; con otro pagador o con un quote posterior, las dos fuentes los rechazan | La conciliación por búsqueda de eventos aplica la misma regla a cada candidato. Si el pagador no se puede leer de la autorización firmada, esa comprobación se omite. Un facilitador que suplantara a la vez RPC y Horizon sigue fuera de alcance |
@@ -205,7 +211,7 @@ los topes de la red principal no suben.
 | `npm run audit:prod` fallaba por `ws` | [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) | El paso "Auditar dependencias de producción" de la CI | Cerrada |
 | El checklist estaba desactualizado en el commit revisado | [PR #35](https://github.com/Micoh18/setareh/pull/35) | No aplica | Cerrada |
 | Fallo intermitente de la primera corrida de `npm test` | Ninguno | No aplica | **Abierta.** No se ha reproducido en la prueba que señaló el revisor |
-| P7 y P16: nunca ejecutados contra la red principal | Ninguno | No aplica | **Abierta** hasta el ensayo en la red principal, que el fundador decidió hacer antes de la revisión externa, con los topes sin subir (ver [Red y kill-switch](/operaciones/red-y-kill-switch/)) |
+| P7 y P16: nunca ejecutados contra la red principal | No es un cambio de código | [Acta del kill-switch](/operaciones/red-y-kill-switch/#acta-del-29-de-diciembre-de-2026) y [pago de ensayo](/evidencia/#primer-pago-en-la-red-principal) | Ejecutados el 2026-12-29 por el equipo, antes de la revisión externa. Sin probar: el kill-switch con una compra en curso |
 
 Fuera del informe, y también necesario para subir los topes: la tasa de cambio
 con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) y [`d4cdd44`](https://github.com/Micoh18/setareh/commit/d4cdd44afe68dac49e783902443d42c9130b7f08); `fx.test.ts`, 18 pruebas, y `pubnet.test.ts`:
@@ -213,7 +219,7 @@ con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f3539
 store is not moved to pubnet without a live one"). El procedimiento de
 devolución está escrito ([Devoluciones](/operaciones/devoluciones/); el comando
 que lo prepara, `refund-plan`, tiene cuatro pruebas en `refund-plan.test.ts`),
-pero todavía no se ha ejecutado ninguna devolución.
+y se ejecutó una vez en la red principal, el 30 de diciembre de 2026.
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 

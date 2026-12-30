@@ -111,17 +111,14 @@ hay un segundo servidor que habla con la API pública por HTTPS y firma los
 pagos x402 con una wallet local. No necesita credenciales de Shopify y nunca
 devuelve la clave secreta al agente.
 
-Se distribuye como el paquete `setareh-agent`, con versión fija:
+Se distribuye como el paquete `@micoh18/setareh-agent`, con versión fija:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 `init` genera la wallet testnet en la máquina (la clave secreta queda en
 `~/.setareh/agent.env`, o en el archivo que indique `SETAREH_AGENT_ENV_FILE`,
@@ -138,11 +135,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]
+args = ["-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"@micoh18/setareh-agent@0.3.8", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 

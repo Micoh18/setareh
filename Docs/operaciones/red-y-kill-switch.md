@@ -150,6 +150,19 @@ Quién: el campo `operator` del log sale de `SETAREH_OPERATOR` si está definida
 o del usuario del sistema que corrió el comando. Defínela con tu nombre antes de
 operar en producción.
 
+## Acta del 29 de diciembre de 2026
+
+Primera ejecución del kill-switch en la red principal, sobre la tienda piloto y
+antes de su primer cobro real. Operó el fundador. Horas en UTC.
+
+| Hora | Acción | Resultado |
+| --- | --- | --- |
+| 12:02:00 | `network <id> testnet` | La tienda salió de la red principal y quedó `disabled`, porque su cuenta no puede recibir USDC de testnet |
+| 12:02:13 | `enable` y `network <id> pubnet --confirm <id>` | Volvió a la red principal con 5 USDC por orden y 20 por día. RPC, Horizon y facilitador respondieron bien |
+
+No había cotizaciones ni pagos abiertos. **Sigue sin probarse** apagar la tienda
+con una compra en curso en la red principal.
+
 ## Lo que ve el agente
 
 - El quote, el `402` y `get_order_status` dicen la red (`network`) y llevan

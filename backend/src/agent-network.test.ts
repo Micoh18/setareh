@@ -6,6 +6,23 @@ import { ExactStellarScheme } from "@x402/stellar/exact/client";
 import { checkSetup, payQuote } from "./agent-wallet.js";
 import { PUBNET, TESTNET } from "./networks.js";
 
+test("agent: with real money nothing above 5 USDC is signed, even if agent.env was edited to allow more", async () => {
+  const requests: string[] = [];
+  const challenge = (network: string, asset: string) => (async (input: string | URL | Request) => {
+    requests.push(String(input));
+    const required = { x402Version: 2, resource: { url: "https://api.example.test/v1/quotes/q/pay-and-place" }, accepts: [{ scheme: "exact", network, asset, amount: "50000001", payTo: Keypair.random().publicKey(), maxTimeoutSeconds: 60, extra: {} }] };
+    return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64url") } });
+  }) as typeof fetch;
+  const outcome = await payQuote({ apiUrl: "https://otro.example.test", quoteId: "11111111-1111-4111-8111-111111111111", secret: Keypair.random().secret(), maxUsdc: 100, network: PUBNET, rpcUrl: "http://rpc.invalid", fetchImpl: challenge(PUBNET, USDC_PUBNET_ADDRESS) });
+  assert.equal(outcome.outcome, "refused_locally");
+  assert.match((outcome as { message: string }).message, /exceeds the local 5 USDC/);
+  assert.equal(requests.length, 1, "nothing was signed: no second request");
+
+  const detail = async (network?: string) => (await checkSetup({ file: "agent.env", network, maxUsdc: "100" })).checks.find((check) => check.name === "AGENT_MAX_USDC")!.detail;
+  assert.match(await detail(PUBNET), /Tope local 5 USDC/, "the check reports the limit that applies");
+  assert.match(await detail(), /Tope local 100 USDC/, "testnet keeps the person's own limit");
+});
+
 /** D4 · The buyer agent signs only on the network its agent.env allows. No request leaves this process. */
 
 test("agent: refuses to sign a pubnet quote unless agent.env says AGENT_NETWORK=stellar:pubnet, and never echoes the secret", async () => {

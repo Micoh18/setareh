@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
 import type { Placement } from "./agent-install.js";
 import { AGENT_PACKAGE_NAME, agentEntryPoint, agentVersion, npxCommand } from "./agent-package.js";
-import { AGENT_KEY_PATTERN, checkSetup, DEFAULT_API_URL, HORIZON_TESTNET_URL, redactSecret, usdcBalance, type AgentEnv, type SetupReport } from "./agent-wallet.js";
+import { agentHorizonUrl, agentNetwork, AGENT_KEY_PATTERN, checkSetup, DEFAULT_API_URL, MAINNET_MAX_USDC, redactSecret, usdcBalance, type AgentEnv, type SetupReport } from "./agent-wallet.js";
+import { PUBNET, TESTNET, type StellarNetwork } from "./networks.js";
 
 /**
  * `init`: prepares a machine to run the buyer agent without cloning the repository. Every step
@@ -28,6 +29,13 @@ export const MAX_XLM_FOR_USDC = 500;
 export const DEFAULT_MAX_USDC = "20";
 export const MCP_SERVER_NAME = "setareh";
 
+/** Circle's USDC on the main network: real money. Its contract is the one x402 pays with on stellar:pubnet. */
+export const USDC_PUBNET = new Asset("USDC", "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN");
+/** Written to agent.env by `init --mainnet`; SDF runs no public RPC for the main network. */
+export const DEFAULT_PUBNET_RPC_URL = "https://mainnet.sorobanrpc.com";
+/** 1 XLM keeps the account open, 0.5 the USDC trustline, the rest pays fees. */
+export const MAINNET_MIN_XLM = 2;
+
 // ---------------------------------------------------------------------------------------------
 // agent.env
 
@@ -46,6 +54,12 @@ export function upsertEnvText(text: string, updates: Record<string, string>) {
   return `${lines.join("\n")}\n`;
 }
 
+const MAINNET_FILE_HEADER = [
+  "# Agente comprador de Setareh (red principal: DINERO REAL). Creado por `setareh-agent init --mainnet`.",
+  "# AGENT_STELLAR_PRIVATE_KEY mueve los fondos de esta wallet: no compartas ni copies este archivo.",
+  "",
+].join("\n");
+
 const NEW_FILE_HEADER = [
   "# Agente comprador de Setareh (testnet). Creado por `setareh-agent init`.",
   "# AGENT_STELLAR_PRIVATE_KEY mueve los fondos de esta wallet: no compartas ni copies este archivo.",
@@ -57,11 +71,12 @@ export type EnvFileResult = { env: AgentEnv; created: boolean; changed: string[]
 /**
  * Creates agent.env, or completes an existing one without touching what is already there: the
  * wallet is never replaced, only the agent key when the person passes a new one explicitly.
- * Throws, without writing anything, if the existing file holds a secret that is not valid.
+ * Throws, without writing anything, if the existing file holds a secret that is not valid, or if
+ * `mainnet` is asked for on a file whose wallet was made for testnet.
  */
-export function prepareEnvFile(file: string, agentKey: string | undefined): EnvFileResult {
+export function prepareEnvFile(file: string, agentKey: string | undefined, mainnet = false): EnvFileResult {
   const created = !existsSync(file);
-  const text = created ? NEW_FILE_HEADER : readFileSync(file, "utf8");
+  const text = created ? (mainnet ? MAINNET_FILE_HEADER : NEW_FILE_HEADER) : readFileSync(file, "utf8");
   const current = dotenv.parse(text);
   const existingSecret = current.AGENT_STELLAR_PRIVATE_KEY?.trim();
   if (existingSecret) {
@@ -72,12 +87,22 @@ export function prepareEnvFile(file: string, agentKey: string | undefined): EnvF
     }
   }
 
+  const onMainnet = current.AGENT_NETWORK?.trim() === PUBNET;
+  if (mainnet && existingSecret && !onMainnet) {
+    throw new Error(`${file} ya existe y su wallet es de prueba (testnet). No la convierto en una de dinero real: cambia el nombre de ese archivo a agent-testnet.env y vuelve a correr init --mainnet.`);
+  }
+  const real = mainnet || onMainnet;
+
   const updates: Record<string, string> = {};
+  if (real && !onMainnet) updates.AGENT_NETWORK = PUBNET;
+  if (real && !current.AGENT_STELLAR_RPC_URL?.trim()) updates.AGENT_STELLAR_RPC_URL = DEFAULT_PUBNET_RPC_URL;
   if (!current.SETAREH_API_URL?.trim()) updates.SETAREH_API_URL = DEFAULT_API_URL;
   if (agentKey && agentKey !== current.SETAREH_AGENT_KEY?.trim()) updates.SETAREH_AGENT_KEY = agentKey;
   else if (current.SETAREH_AGENT_KEY === undefined) updates.SETAREH_AGENT_KEY = "";
   if (!existingSecret) updates.AGENT_STELLAR_PRIVATE_KEY = Keypair.random().secret();
-  if (!current.AGENT_MAX_USDC?.trim()) updates.AGENT_MAX_USDC = DEFAULT_MAX_USDC;
+  if (!current.AGENT_MAX_USDC?.trim()) updates.AGENT_MAX_USDC = real ? MAINNET_MAX_USDC : DEFAULT_MAX_USDC;
+  // A file made for testnet may carry a higher limit. A lower one is the person's choice and stays.
+  else if (real && Number(current.AGENT_MAX_USDC) > Number(MAINNET_MAX_USDC)) updates.AGENT_MAX_USDC = MAINNET_MAX_USDC;
 
   const changed = Object.keys(updates);
   if (changed.length > 0) {
@@ -94,6 +119,9 @@ export function prepareEnvFile(file: string, agentKey: string | undefined): EnvF
     agentKey: values.SETAREH_AGENT_KEY?.trim() || undefined,
     secret: values.AGENT_STELLAR_PRIVATE_KEY?.trim() || undefined,
     maxUsdc: values.AGENT_MAX_USDC?.trim() || undefined,
+    network: values.AGENT_NETWORK?.trim() || undefined,
+    rpcUrl: values.AGENT_STELLAR_RPC_URL?.trim() || undefined,
+    horizonUrl: values.AGENT_HORIZON_URL?.trim() || undefined,
   };
   return { env, created, changed };
 }
@@ -114,41 +142,45 @@ export type TestnetLedger = {
   buyUsdc(keypair: Keypair, amount: string): Promise<{ xlmSpent: string } | undefined>;
 };
 
-export function horizonLedger(options: { horizonUrl?: string; friendbotUrl?: string; fetchImpl?: typeof fetch } = {}): TestnetLedger {
-  const server = new Horizon.Server(options.horizonUrl ?? HORIZON_TESTNET_URL);
+export function horizonLedger(options: { network?: StellarNetwork; horizonUrl?: string; friendbotUrl?: string; fetchImpl?: typeof fetch } = {}): TestnetLedger {
+  const network = options.network ?? TESTNET;
+  const real = network === PUBNET;
+  const server = new Horizon.Server(options.horizonUrl ?? agentHorizonUrl({ network }));
   const fetchImpl = options.fetchImpl ?? fetch;
   const submit = async (keypair: Keypair, operation: xdr.Operation) => {
     const account = await server.loadAccount(keypair.publicKey());
     // Expiry counted from Horizon's clock: a computer running a minute behind would otherwise sign a transaction that is already too late.
     const timebounds = await server.fetchTimebounds(SUBMIT_TIMEOUT_SECONDS);
-    const transaction = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET, timebounds }).addOperation(operation).build();
+    const transaction = new TransactionBuilder(account, { fee: real ? "100000" : BASE_FEE, networkPassphrase: real ? Networks.PUBLIC : Networks.TESTNET, timebounds }).addOperation(operation).build();
     transaction.sign(keypair);
     try {
       await server.submitTransaction(transaction);
     } catch (error) {
       const codes = (error as { response?: { data?: { extras?: { result_codes?: { transaction?: string; operations?: string[] } } } } }).response?.data?.extras?.result_codes;
       if (!codes) throw error;
-      throw new Error(`La red de prueba rechazó la transacción (${[codes.transaction, ...(codes.operations ?? [])].filter(Boolean).join(", ")})`, { cause: error });
+      throw new Error(`La red ${real ? "principal" : "de prueba"} rechazó la transacción (${[codes.transaction, ...(codes.operations ?? [])].filter(Boolean).join(", ")})`, { cause: error });
     }
   };
   return {
     async balances(publicKey) {
       try {
         const account = await server.loadAccount(publicKey);
-        return { xlm: Number(account.balances.find((line) => line.asset_type === "native")?.balance ?? "0"), usdc: usdcBalance(account.balances) };
+        return { xlm: Number(account.balances.find((line) => line.asset_type === "native")?.balance ?? "0"), usdc: usdcBalance(account.balances, network) };
       } catch (error) {
         if ((error as { response?: { status?: number } }).response?.status === 404) return undefined;
         throw error;
       }
     },
     async fund(publicKey) {
+      if (real) throw new Error("La red principal no regala fondos");
       const response = await fetchImpl(`${options.friendbotUrl ?? FRIENDBOT_URL}/?addr=${encodeURIComponent(publicKey)}`, { signal: AbortSignal.timeout(60_000) });
       if (!response.ok) throw new Error(`Friendbot respondió ${response.status}`);
     },
     async addUsdcTrustline(keypair) {
-      await submit(keypair, Operation.changeTrust({ asset: USDC_TESTNET }));
+      await submit(keypair, Operation.changeTrust({ asset: real ? USDC_PUBNET : USDC_TESTNET }));
     },
     async buyUsdc(keypair, amount) {
+      if (real) return undefined; // init never trades real money
       const { records } = await server.strictReceivePaths([Asset.native()], USDC_TESTNET, amount).call();
       const cheapest = records.filter((record) => record.source_asset_type === "native").sort((a, b) => Number(a.source_amount) - Number(b.source_amount))[0];
       if (!cheapest) return undefined;
@@ -259,12 +291,16 @@ export type InitOptions = {
   customEnvFile: boolean;
   key?: string;
   skipUsdc?: boolean;
+  /** Prepare a wallet for the main network (real USDC). An agent.env already on it is kept there without the flag. */
+  mainnet?: boolean;
   registerClaude?: boolean;
   interactive: boolean;
 };
 
 export type InitDeps = {
   ledger: TestnetLedger;
+  /** Used instead of `ledger` when the wallet is on the main network. */
+  mainnetLedger?: TestnetLedger;
   claude: ClaudeCli;
   fetchImpl?: typeof fetch;
   horizonUrl?: string;
@@ -342,6 +378,58 @@ async function waitForFaucetUsdc(publicKey: string, options: InitOptions, deps: 
   }
 }
 
+/** Waits until `ready` holds, the person presses Enter or time runs out. Never waits without a terminal. */
+async function waitForFunds(publicKey: string, ready: (balances: AccountBalances) => boolean, ledger: TestnetLedger, options: InitOptions, deps: InitDeps) {
+  if (!options.interactive) return undefined;
+  deps.out("Espero a que lleguen (reviso cada 10 segundos). Presiona Enter para seguir sin esperar.");
+  const enter = deps.waitForEnter();
+  let skipped = false;
+  void enter.pressed.then(() => { skipped = true; });
+  const deadline = Date.now() + (deps.faucetWaitMs ?? 30 * 60_000);
+  try {
+    while (!skipped && Date.now() < deadline) {
+      const balances = await ledger.balances(publicKey).catch(() => undefined);
+      if (balances && ready(balances)) return balances;
+      await Promise.race([deps.sleep(10_000), enter.pressed]);
+    }
+    return undefined;
+  } finally {
+    enter.cancel();
+  }
+}
+
+/**
+ * Main network: nothing is given away or traded here. The person sends the public address to
+ * Setareh, which sends XLM first and USDC once the trustline exists.
+ */
+async function prepareMainnetWallet(keypair: Keypair, options: InitOptions, deps: InitDeps) {
+  const { out } = deps;
+  const ledger = deps.mainnetLedger ?? horizonLedger({ network: PUBNET });
+  const publicKey = keypair.publicKey();
+  const later = "Cuando lleguen, corre init otra vez: sigue donde quedó, con la misma wallet.";
+  let balances = await ledger.balances(publicKey);
+  if (balances?.usdc === undefined && (balances?.xlm ?? 0) < MAINNET_MIN_XLM) {
+    out("Envía esta dirección pública a Setareh por el canal privado, para recibir los XLM de las comisiones:");
+    out("");
+    out(`     ${publicKey}`);
+    out("");
+    balances = await waitForFunds(publicKey, (value) => value.xlm >= MAINNET_MIN_XLM, ledger, options, deps);
+    if (!balances) { out(later); return; }
+    out(`  Llegaron: la cuenta tiene ${balances.xlm} XLM.`);
+  }
+  if (balances!.usdc === undefined) {
+    out("Habilitando USDC en la wallet (trustline)…");
+    await ledger.addUsdcTrustline(keypair);
+    balances = { ...balances!, usdc: 0 };
+    out("  Listo.");
+  }
+  if ((balances!.usdc ?? 0) > 0) { out(`  La wallet tiene ${balances!.usdc} USDC reales.`); return; }
+  if (options.skipUsdc) { out("Sin USDC todavía (--skip-usdc)."); return; }
+  out("Avisa a Setareh que la wallet ya puede recibir USDC.");
+  balances = await waitForFunds(publicKey, (value) => (value.usdc ?? 0) > 0, ledger, options, deps);
+  out(balances ? `  Llegaron ${balances.usdc} USDC reales.` : later);
+}
+
 /** Funds the wallet on testnet: XLM from Friendbot, the USDC trustline, then USDC from the DEX or the faucet. */
 async function prepareWallet(keypair: Keypair, options: InitOptions, deps: InitDeps) {
   const publicKey = keypair.publicKey();
@@ -379,14 +467,16 @@ async function prepareWallet(keypair: Keypair, options: InitOptions, deps: InitD
 
 export async function runInit(options: InitOptions, deps: InitDeps): Promise<InitResult> {
   const { out } = deps;
-  out(`Setareh · agente comprador ${agentVersion()} · red Stellar testnet (sin dinero real)`);
+  const saved = existsSync(options.envFile) ? dotenv.parse(readFileSync(options.envFile, "utf8")) : {};
+  const real = options.mainnet === true || agentNetwork({ network: saved.AGENT_NETWORK?.trim() }) === PUBNET;
+  out(`Setareh · agente comprador ${agentVersion()} · red ${real ? "principal de Stellar (DINERO REAL)" : "Stellar testnet (sin dinero real)"}`);
   out("");
 
   // 1. Configuration file and wallet.
-  const existing = existsSync(options.envFile) ? dotenv.parse(readFileSync(options.envFile, "utf8")).SETAREH_AGENT_KEY?.trim() || undefined : undefined;
+  const existing = saved.SETAREH_AGENT_KEY?.trim() || undefined;
   const key = await askForKey(options, deps, existing);
   if (key && !AGENT_KEY_PATTERN.test(key)) throw new Error("Esa clave de agente no tiene el formato correcto: empieza con sak_ y tiene 56 caracteres. Cópiala completa del mensaje que te enviaron y vuelve a correr init.");
-  const prepared = prepareEnvFile(options.envFile, key);
+  const prepared = prepareEnvFile(options.envFile, key, options.mainnet);
   const env = prepared.env;
   const keypair = Keypair.fromSecret(env.secret!);
   out(prepared.created ? `Configuración creada en ${env.file}` : `Configuración existente en ${env.file}${prepared.changed.length ? ` (completé: ${prepared.changed.join(", ")})` : " (sin cambios)"}`);
@@ -404,8 +494,8 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
   }
   out("");
 
-  // 3. Testnet funds.
-  await prepareWallet(keypair, options, deps);
+  // 3. Funds.
+  await (real ? prepareMainnetWallet : prepareWallet)(keypair, options, deps);
   out("");
 
   // 4. A stable copy, the terminal command and Claude Code.
@@ -464,10 +554,13 @@ const LABELS: Record<string, string> = {
   claude: "Registro en Claude Code",
 };
 
+const MAINNET_LABELS: Record<string, string> = { ...LABELS, AGENT_NETWORK: "Red", AGENT_STELLAR_RPC_URL: "Conexión a la red", account: "Cuenta en la red principal", xlm: "XLM", usdc: "USDC real" };
+
 /** One line per check, readable by a person who does not know the variable names. Secrets are scrubbed. */
 export function formatReport(report: SetupReport, secrets: Array<string | undefined> = []) {
   const scrub = (text: string) => secrets.reduce<string>((value, secret) => redactSecret(value, secret), text);
-  const lines = report.checks.map((check) => `  ${check.ok ? "[ok]   " : "[falta]"} ${LABELS[check.name] ?? check.name}: ${scrub(check.detail)}`);
+  const labels = report.checks.some((check) => check.name === "AGENT_STELLAR_RPC_URL") ? MAINNET_LABELS : LABELS;
+  const lines = report.checks.map((check) => `  ${check.ok ? "[ok]   " : "[falta]"} ${labels[check.name] ?? check.name}: ${scrub(check.detail)}`);
   lines.push("");
   const failing = report.checks.filter((check) => !check.ok).map((check) => check.name);
   lines.push(report.ok

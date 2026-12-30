@@ -11,7 +11,7 @@ Esta página es para quien opera el servicio. Para **comprar** como agente no
 necesitas instalarlo: con Node.js 22 o superior basta con
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 que crea la wallet testnet local, guarda la clave de agente y registra el
@@ -19,11 +19,8 @@ servidor MCP del lado comprador en Claude Code. En Windows, desde PowerShell,
 usa `npx.cmd`. La guía paso a paso está en
 [Reproducir el piloto](/agentes/reproducir-el-piloto/).
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 ## Requisitos
 
@@ -51,7 +48,7 @@ npm.cmd install
 dirección pública que recibe USDC y las reglas del quote. `backend/agent.env`
 pertenece exclusivamente a la wallet de demo que usan `demo:pay` y el
 `.mcp.json` del repositorio: conserva ahí la clave privada testnet del agente.
-Ambos archivos están excluidos de Git. El paquete `setareh-agent` no usa
+Ambos archivos están excluidos de Git. El paquete `@micoh18/setareh-agent` no usa
 `backend/agent.env`: su configuración vive en `~/.setareh/agent.env`.
 
 Consulta la [referencia de configuración](/referencia/configuracion/) antes de

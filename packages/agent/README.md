@@ -1,12 +1,17 @@
-# setareh-agent
+# @micoh18/setareh-agent
 
 Agente comprador de [Setareh](https://docs.setareh.site/) para Claude Code y
 cualquier cliente MCP: busca en una tienda conectada a Setareh, fija
 una cotización y la paga en USDC sobre Stellar con x402, firmando con una
 wallet que vive sólo en tu computador.
 
-**Sólo Stellar testnet.** No hay dinero real ni se despacha nada: el XLM y el
-USDC son de prueba.
+**Por defecto usa Stellar testnet:** el XLM y el USDC son de prueba y no se
+despacha nada.
+
+**Con `init --mainnet` usa dinero real.** Crea otra wallet, que paga con USDC de
+verdad, y un pago en Stellar no se deshace. El agente no firma más de 5 USDC por
+pago en esa red. Antes de usarlo, lee
+[Comprar con dinero real](https://docs.setareh.site/agentes/comprar-con-dinero-real/).
 
 ## Requisitos
 
@@ -20,7 +25,7 @@ Fija siempre la versión. En Windows, desde PowerShell, escribe `npx.cmd` en
 vez de `npx`.
 
 ```sh
-npx -y setareh-agent@0.3.6 init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 Prepara la máquina y se puede repetir sin riesgo: una segunda corrida usa la
@@ -49,7 +54,7 @@ misma wallet y deja un solo registro.
 7. Termina con el mismo chequeo que `check`.
 
 ```sh
-npx -y setareh-agent@0.3.6 check
+npx -y @micoh18/setareh-agent@0.3.8 check
 ```
 
 Revisa Node, el archivo de configuración, el servicio, la clave de agente,
@@ -59,7 +64,7 @@ apunte a archivos que existen. Después de `init` también se puede escribir
 código distinto de cero si algo falta; `--json` entrega el informe crudo.
 
 ```sh
-npx -y setareh-agent@0.3.6 mcp
+npx -y @micoh18/setareh-agent@0.3.8 mcp
 ```
 
 El servidor MCP por `stdio`, con siete herramientas: `check_setup`,
@@ -82,7 +87,8 @@ AGENT_MAX_USDC=20
 `AGENT_STELLAR_PRIVATE_KEY` mueve los fondos de la wallet: no compartas ni
 copies ese archivo. La clave se usa para firmar dentro del proceso local y
 nunca se envía a Setareh ni aparece en lo que el agente reporta.
-`AGENT_MAX_USDC` es el tope por pago: el agente se niega a firmar más.
+`AGENT_MAX_USDC` es el tope por pago: el agente se niega a firmar más. Con dinero
+real se puede bajar, pero no subir de 5.
 
 ## Documentación
 

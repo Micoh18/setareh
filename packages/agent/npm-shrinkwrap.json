@@ -1,12 +1,12 @@
 {
-  "name": "setareh-agent",
-  "version": "0.3.6",
+  "name": "@micoh18/setareh-agent",
+  "version": "0.3.8",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
-      "name": "setareh-agent",
-      "version": "0.3.6",
+      "name": "@micoh18/setareh-agent",
+      "version": "0.3.8",
       "license": "MIT",
       "dependencies": {
         "@modelcontextprotocol/server": "2.3.1",

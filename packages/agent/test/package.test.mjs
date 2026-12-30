@@ -65,7 +65,7 @@ test("check without configuration exits non-zero with a readable reason, not an 
     const run = spawnSync(process.execPath, [cli, "check"], { env: isolatedEnv(directory), encoding: "utf8", timeout: 60_000 });
     assert.equal(run.status, 1);
     assert.match(run.stdout, /\[falta\] Archivo de configuración/);
-    assert.ok(run.stdout.includes(`-y setareh-agent@${version} init`), "the next step names the exact version");
+    assert.ok(run.stdout.replaceAll('"', "").includes(`-y @micoh18/setareh-agent@${version} init`), "the next step names the exact version");
     assert.equal(run.stderr, "");
   } finally {
     rmSync(directory, { recursive: true, force: true });

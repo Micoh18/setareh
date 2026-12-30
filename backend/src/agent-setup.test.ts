@@ -7,8 +7,9 @@ import { Keypair, Networks } from "@stellar/stellar-sdk";
 import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
 import dotenv from "dotenv";
 import { agentVersion } from "./agent-package.js";
-import { formatReport, mcpRegistration, nativeClaudePath, prepareEnvFile, registerWithClaude, runInit, upsertEnvText, USDC_TESTNET, type ClaudeCli, type InitDeps, type TestnetLedger } from "./agent-setup.js";
+import { formatReport, mcpRegistration, nativeClaudePath, prepareEnvFile, registerWithClaude, runInit, upsertEnvText, USDC_PUBNET, USDC_TESTNET, type ClaudeCli, type InitDeps, type TestnetLedger } from "./agent-setup.js";
 import { agentEnvPath, DEFAULT_API_URL } from "./agent-wallet.js";
+import { PUBNET, usdcAddressFor } from "./networks.js";
 
 const AGENT_KEY = `sak_0a1b2c3d_${"k".repeat(43)}`;
 
@@ -136,11 +137,11 @@ test("the trustline init creates is to the same USDC x402 pays with", () => {
 
 test("the Claude Code registration is pinned to this version, at user scope, with cmd /c on Windows", () => {
   const posix = mcpRegistration({ platform: "darwin", version: "9.9.9" });
-  assert.deepEqual(posix.args, ["mcp", "add", "--scope", "user", "setareh", "--", "npx", "-y", "setareh-agent@9.9.9", "mcp"]);
+  assert.deepEqual(posix.args, ["mcp", "add", "--scope", "user", "setareh", "--", "npx", "-y", "@micoh18/setareh-agent@9.9.9", "mcp"]);
   const windows = mcpRegistration({ platform: "win32", version: "9.9.9", envFile: "C:\\Mis datos\\agent.env" });
-  assert.deepEqual(windows.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env", "--", "cmd", "/c", "npx", "-y", "setareh-agent@9.9.9", "mcp"]);
+  assert.deepEqual(windows.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env", "--", "cmd", "/c", "npx", "-y", "@micoh18/setareh-agent@9.9.9", "mcp"]);
   assert.match(windows.display, /"SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env"/, "a path with spaces is shown ready to paste");
-  assert.equal(mcpRegistration().args.includes(`setareh-agent@${agentVersion()}`), true, "the default version is the package's own");
+  assert.equal(mcpRegistration().args.includes(`@micoh18/setareh-agent@${agentVersion()}`), true, "the default version is the package's own");
 });
 
 test("from the installed package Claude Code starts the server with absolute node and script paths, no npx or PATH", () => {
@@ -151,7 +152,7 @@ test("from the installed package Claude Code starts the server with absolute nod
   assert.match(windows.display, /"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Ana Pérez\\/, "paths with spaces are quoted for the shell");
   const withEnv = mcpRegistration({ platform: "darwin", launch: { node: "/usr/local/bin/node", script: "/tmp/agent-cli.js" }, envFile: "/tmp/agent.env" });
   assert.deepEqual(withEnv.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=/tmp/agent.env", "--", "/usr/local/bin/node", "/tmp/agent-cli.js", "mcp"]);
-  assert.deepEqual(mcpRegistration({ platform: "linux", version: "1.0.0", launch: null }).args.slice(-4), ["npx", "-y", "setareh-agent@1.0.0", "mcp"], "without a package, the pinned npx form");
+  assert.deepEqual(mcpRegistration({ platform: "linux", version: "1.0.0", launch: null }).args.slice(-4), ["npx", "-y", "@micoh18/setareh-agent@1.0.0", "mcp"], "without a package, the pinned npx form");
 });
 
 test("the native Claude Code path is the installer's .local/bin folder", () => {
@@ -165,7 +166,7 @@ test("registering twice leaves exactly one server, and a missing claude is repor
   assert.equal(registerWithClaude(claude, registration).registered, true);
   assert.equal(registerWithClaude(claude, mcpRegistration({ platform: "linux", version: "1.0.1" })).registered, true);
   assert.equal(servers.size, 1);
-  assert.deepEqual(servers.get("setareh"), ["npx", "-y", "setareh-agent@1.0.1", "mcp"]);
+  assert.deepEqual(servers.get("setareh"), ["npx", "-y", "@micoh18/setareh-agent@1.0.1", "mcp"]);
   assert.deepEqual(registerWithClaude(fakeClaude(false).claude, registration), { registered: false, reason: "missing" });
 });
 
@@ -180,7 +181,7 @@ test("init funds the wallet, buys test USDC and registers once; a second run reu
     assert.deepEqual(calls, ["fund", "trustline", "buy"]);
     assert.equal(accounts.get(result.publicKey)?.usdc, 20);
     assert.equal(result.registered, true);
-    assert.ok(claude.servers.get("setareh")!.includes(`setareh-agent@${agentVersion()}`));
+    assert.ok(claude.servers.get("setareh")!.includes(`@micoh18/setareh-agent@${agentVersion()}`));
     const secret = dotenv.parse(readFileSync(file, "utf8")).AGENT_STELLAR_PRIVATE_KEY!;
     const output = first.lines.join("\n");
     assert.ok(!output.includes(secret), "the wallet secret is never printed");
@@ -271,7 +272,7 @@ test("check reads as plain lines, hides secrets and names the one next step", ()
   const lines = formatReport(report, [secret]);
   assert.equal(lines[0], "  [ok]    Node.js: Node 24");
   assert.equal(lines[1], "  [falta] Clave de agente: rechazada [redacted]");
-  assert.match(lines.at(-1)!, /Sólo falta la clave de agente: corre de nuevo npx(\.cmd)? -y setareh-agent@\S+ init/);
+  assert.match(lines.at(-1)!, /Sólo falta la clave de agente: corre de nuevo npx(\.cmd)? -y "?@micoh18\/setareh-agent@\S+ init/);
 });
 
 test("init registers the stable copy it placed, and clears old versions only once Claude Code accepted it", async () => {
@@ -297,6 +298,95 @@ test("init registers the stable copy it placed, and clears old versions only onc
         assert.ok(output.includes(`-- ${launch.node} ${launch.script} mcp`), "the command to type later already points at the copy");
       }
     }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+/** Main network double: funds appear only because someone sends them, one step per poll. */
+function fakeMainnet() {
+  const calls: string[] = [];
+  let account: { xlm: number; usdc?: number } | undefined;
+  let polls = 0;
+  const ledger: TestnetLedger = {
+    async balances() {
+      polls += 1;
+      if (polls === 3) account = { xlm: 3 };
+      if (account?.usdc === 0 && polls > 5) account.usdc = 4.5;
+      return account ? { ...account } : undefined;
+    },
+    async fund() { calls.push("fund"); },
+    async addUsdcTrustline() { calls.push("trustline"); account!.usdc = 0; },
+    async buyUsdc() { calls.push("buy"); return undefined; },
+  };
+  return { ledger, calls };
+}
+
+test("init --mainnet waits for real funds, adds the trustline and never touches testnet", async () => {
+  const directory = tempDir();
+  const file = join(directory, "agent.env");
+  const testnet = fakeLedger();
+  const mainnet = fakeMainnet();
+  const run = deps({ ledger: testnet.ledger, mainnetLedger: mainnet.ledger, claude: fakeClaude().claude });
+  try {
+    const result = await runInit({ envFile: file, customEnvFile: true, key: AGENT_KEY, interactive: true, mainnet: true }, run.deps);
+    assert.deepEqual(mainnet.calls, ["trustline"], "no faucet and no trade with real money");
+    assert.deepEqual(testnet.calls, []);
+    const env = dotenv.parse(readFileSync(file, "utf8"));
+    assert.equal(env.AGENT_NETWORK, PUBNET);
+    assert.equal(env.AGENT_MAX_USDC, "5");
+    assert.ok(env.AGENT_STELLAR_RPC_URL);
+    const output = run.lines.join("\n");
+    assert.match(output, /DINERO REAL/);
+    assert.match(output, /Llegaron 4\.5 USDC reales/);
+    assert.doesNotMatch(output, /de prueba/);
+    assert.ok(!output.includes(env.AGENT_STELLAR_PRIVATE_KEY!));
+
+    // A later plain `init` stays on the main network and on the same wallet.
+    const again = await runInit({ envFile: file, customEnvFile: true, interactive: false }, deps({ ledger: testnet.ledger, mainnetLedger: mainnet.ledger, claude: fakeClaude().claude }).deps);
+    assert.equal(again.publicKey, result.publicKey);
+    assert.deepEqual(testnet.calls, []);
+    assert.deepEqual(mainnet.calls, ["trustline"]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("init --mainnet refuses to turn a testnet wallet into a real one, and without a terminal it does not wait", async () => {
+  const directory = tempDir();
+  const file = join(directory, "agent.env");
+  try {
+    prepareEnvFile(file, AGENT_KEY);
+    const before = readFileSync(file, "utf8");
+    assert.throws(() => prepareEnvFile(file, undefined, true), /es de prueba/);
+    assert.equal(readFileSync(file, "utf8"), before);
+    const mainnet = fakeMainnet();
+    const run = deps({ ledger: fakeLedger().ledger, mainnetLedger: mainnet.ledger, claude: fakeClaude().claude });
+    const result = await runInit({ envFile: join(directory, "real.env"), customEnvFile: true, key: AGENT_KEY, interactive: false, mainnet: true }, run.deps);
+    assert.match(run.lines.join("\n"), new RegExp(result.publicKey));
+    assert.deepEqual(mainnet.calls, []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the main network trustline is to the same USDC x402 pays with there", () => {
+  assert.equal(USDC_PUBNET.contractId(Networks.PUBLIC), usdcAddressFor(PUBNET));
+});
+
+test("with real money init lowers a limit above 5 USDC and keeps a lower one", () => {
+  const directory = tempDir();
+  try {
+    for (const [index, [before, after]] of [["20", "5"], ["100", "5"], ["2", "2"]].entries()) {
+      const file = join(directory, `real-${index}.env`);
+      writeFileSync(file, `AGENT_MAX_USDC=${before}\n`);
+      assert.equal(prepareEnvFile(file, undefined, true).env.maxUsdc, after);
+      writeFileSync(file, readFileSync(file, "utf8").replace(/AGENT_MAX_USDC=.*/, `AGENT_MAX_USDC=${before}`));
+      assert.equal(prepareEnvFile(file, undefined).env.maxUsdc, after, "a plain init on a real-money file does the same");
+    }
+    const testnet = join(directory, "testnet.env");
+    writeFileSync(testnet, "AGENT_MAX_USDC=30\n");
+    assert.equal(prepareEnvFile(testnet, undefined).env.maxUsdc, "30");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

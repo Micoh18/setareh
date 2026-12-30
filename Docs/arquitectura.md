@@ -91,5 +91,5 @@ el significado operativo de cada uno.
   apagado y con topes duros ([red por tienda y kill-switch](/operaciones/red-y-kill-switch/)).
 - Quotes de duración y máximo USDC configurables.
 - Despacho fijo opcional; no hay cotización dinámica de tarifas Shopify.
-- No hay pagos en mainnet, devolución automática, custodia de wallets ni autenticación
+- No hay devolución automática, custodia de wallets ni autenticación
   pública de la API lista para producción.

@@ -20,20 +20,17 @@ real del backend, Shopify y el facilitador.
 ## Agente comprador
 
 Un agente que quiere comprar en una tienda conectada a Setareh no necesita el
-repositorio. El paquete npm `setareh-agent`, con versión fija, trae el
+repositorio. El paquete npm `@micoh18/setareh-agent`, con versión fija, trae el
 servidor MCP del lado comprador y su instalador:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz check   # revisa la configuración sin firmar nada
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz mcp     # servidor MCP por stdio (lo arranca el cliente)
+npx -y @micoh18/setareh-agent@0.3.8 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
+npx -y @micoh18/setareh-agent@0.3.8 check   # revisa la configuración sin firmar nada
+npx -y @micoh18/setareh-agent@0.3.8 mcp     # servidor MCP por stdio (lo arranca el cliente)
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 La clave secreta de la wallet se genera en la máquina, queda en
 `~/.setareh/agent.env` y nunca sale del proceso local. Detalle en la
@@ -302,6 +299,184 @@ no se cobrará de nuevo. Vuelve a consultar `get_order_status` en un minuto: el
 campo `payment.verification` dice qué fuente confirmó y cuándo. Ninguna orden se
 crea sin esa doble confirmación.
 
+## Comprar con dinero real
+
+URL canónica: /agentes/comprar-con-dinero-real/
+
+Vas a comprar un producto de verdad en una tienda, conversando con un agente de
+IA. El agente paga con USDC reales desde una wallet que creas tú, y el producto
+te llega a casa. **El USDC de esta compra lo pone Setareh.**
+
+Toma unos 30 minutos, casi todos de instalación. No necesitas saber de
+programación ni de criptomonedas.
+
+## Quién puede participar
+
+Esta prueba sirve sólo si la hace alguien de afuera. Puedes participar si:
+
+- no has escrito código ni documentación de Setareh, ni recibes pago del proyecto;
+- no eres dueño ni trabajas en la tienda;
+- usas tu propio computador y te quedas con el producto.
+
+## Antes de empezar
+
+Setareh te envía por privado una **clave de agente**, que empieza con `sak_`.
+Dice en qué tienda compra tu agente; no mueve dinero. No la compartas.
+
+De tu lado necesitas:
+
+- un Mac o un computador con Windows;
+- una cuenta de Claude con acceso a Claude Code (plan Pro o Max). Si no tienes,
+  avisa antes;
+- una dirección donde recibir el producto. Pregunta antes **si el envío tiene
+  costo**: el total que ves al pagar no lo incluye.
+
+## 1. Instala dos programas
+
+1. **Node.js**: descarga la versión LTS en [nodejs.org](https://nodejs.org/) e
+   instálala con las opciones por defecto.
+2. **Claude Code**: abre la app **Terminal** (Mac) o **PowerShell** (Windows),
+   pega la línea que corresponda y pulsa Enter.
+
+   En Mac:
+
+   ```sh
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+
+   En Windows:
+
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
+
+Cierra esa ventana y abre una nueva. Escribe `claude`, pulsa Enter, inicia
+sesión en el navegador y, cuando termine, escribe `/exit`.
+
+## 2. Crea tu wallet
+
+Pega esta línea y pulsa Enter:
+
+```sh
+npx -y @micoh18/setareh-agent@0.3.8 init --mainnet
+```
+
+En Windows es esta, con las comillas:
+
+```powershell
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" init --mainnet
+```
+
+La primera línea debe decir **DINERO REAL**. Después:
+
+1. Te pide la clave de agente. Pégala y pulsa Enter; no se ve en pantalla.
+2. Te muestra una dirección que empieza con `G`. **Envíasela a Setareh por
+   privado.** Es pública: sirve para recibir, no para sacar dinero.
+3. Setareh te manda unos XLM, la moneda que mantiene abierta la cuenta. El
+   instalador los espera y sigue solo.
+4. Cuando diga que la wallet ya puede recibir USDC, avisa. Setareh te manda el
+   monto de tu compra.
+5. Termina con **Todo listo**.
+
+Deja la ventana abierta mientras esperas. Si la cierras, corre la misma línea
+otra vez: sigue donde quedó, con la misma wallet.
+
+:::caution[Tu clave secreta]
+Queda sólo en tu computador, en este archivo:
+
+- **Mac:** `~/.setareh/agent.env`. La carpeta está oculta: en Finder pulsa
+  Cmd+Shift+G, escribe `~/.setareh` y pulsa Enter.
+- **Windows:** `%USERPROFILE%\.setareh\agent.env`. Pega
+  `%USERPROFILE%\.setareh` en la barra de direcciones del Explorador.
+
+Quien la tenga puede sacar el dinero de la wallet. No la envíes a nadie, tampoco
+a Setareh, y no la muestres en capturas.
+:::
+
+## 3. Compra
+
+Escribe `claude` y pulsa Enter. Pega estos mensajes uno por uno. Si te pide
+permiso para usar una herramienta de Setareh, acepta.
+
+**Revisar**
+
+```text
+¿Está todo listo para comprar? Todavía no compres nada.
+```
+
+**Elegir**
+
+```text
+Muéstrame los souvenirs disponibles y cuánto cuestan en USDC.
+```
+
+Por ahora cada compra puede ser de hasta 5 USDC, y los souvenirs son lo único que
+se acerca a ese precio. Elige tú entre los que caben en el tope.
+
+**Cotizar**, con tus datos reales, porque ahí llega el producto
+
+```text
+Quiero comprar una unidad de [producto]. Mis datos: [nombre], [correo], [dirección, ciudad, región, código postal], Chile.
+```
+
+El agente te muestra el total y pregunta si confirmas. Todavía no ha pagado. La
+cotización dura 10 minutos.
+
+**Pagar**, sólo si el producto, la dirección y el total están bien
+
+```text
+Sí, confirmo. Págala.
+```
+
+Debes ver un número de orden, como `#S1003`, y un código largo: el
+`transactionHash`. Esa es tu compra.
+
+:::danger[Si aparece un error al pagar]
+**No pagues de nuevo ni pidas otra cotización.** El pago pudo haber salido igual.
+Pregunta «¿cómo quedó la compra?» y envía la respuesta a Setareh.
+:::
+
+## 4. Avisa
+
+Por privado:
+
+- el número de orden y el `transactionHash`;
+- cuánto te demoraste y en qué parte te trabaste;
+- cuando llegue el producto, un mensaje que lo confirme. Una foto ayuda. **Sin
+  la entrega, la compra no cuenta.**
+
+Si algo no salió como dice esta página, cuéntalo. Un problema también es un
+resultado.
+
+## Qué se publica y qué no
+
+- **Público:** el monto, la fecha y el `transactionHash`, que cualquiera puede ver
+  en la red con la dirección de tu wallet. Tu compra aparece como «persona ajena
+  financiada», porque el USDC lo puso Setareh.
+- **Privado:** tu nombre, correo y dirección. Los reciben Setareh y la tienda para
+  enviarte el producto.
+
+## Lo que conviene saber
+
+- Un pago en Stellar no se deshace. Si hay un problema con el producto, la tienda
+  puede [devolver el dinero](/operaciones/devoluciones/), pero Setareh no puede
+  obligarla.
+- Una persona externa revisó una versión anterior del código. Los cambios más
+  recientes todavía no tienen revisión externa; por eso el tope es de 5 USDC.
+- No uses esta wallet para guardar tu dinero.
+
+## Si algo falla
+
+| Qué ves | Qué hacer |
+| --- | --- |
+| `npx` o `claude` no se reconoce | Cierra la ventana y abre una nueva. Si sigue igual, repite el paso 1 |
+| `su wallet es de prueba (testnet)` | Ya usaste el agente en una prueba anterior. Cambia el nombre de `agent.env` a `agent-testnet.env` en la carpeta `.setareh` (cómo abrirla está en el paso 2) y repite ese paso |
+| `La API rechazó la clave de agente` | Pide una clave nueva por privado |
+| Dejó de esperar los fondos | Avisa y, cuando te confirmen el envío, repite el paso 2 |
+| El agente habla de testnet o de USDC de prueba | No sigas. Repite el paso 2 y revisa que la línea termine en `--mainnet` |
+| `Quote expired` | Pasaron 10 minutos sin pagar. Pide otra cotización |
+| Código `402` al cotizar | La compra pasa el tope de 5 USDC o la tienda llegó a su tope del día. Avisa |
+
 ## Reproducir el piloto (Windows)
 
 URL canónica: /agentes/reproducir-el-piloto-windows/
@@ -363,14 +538,11 @@ Ten a mano tu clave de agente (`sak_...`). En PowerShell pega esta línea y
 pulsa Enter (es `npx.cmd`, no `npx`):
 
 ```powershell
-npx.cmd -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" init
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 Te pide la clave de agente: pégala y pulsa Enter. **No vas a ver nada
 mientras la pegas**: la clave no se muestra en pantalla, y el instalador
@@ -388,7 +560,7 @@ uno o dos minutos:
    PowerShell nuevo. Si hace falta, agrega
    `C:\Users\<tu usuario>\.local\bin` a la variable `Path` de tu usuario
    (la misma carpeta donde se instala Claude Code).
-5. Registra el agente en Claude Code, fijo en la versión `0.3.5` y con la
+5. Registra el agente en Claude Code, fijo en la versión `0.3.8` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
 6. Revisa todo y termina con una línea que dice qué sigue.
@@ -406,7 +578,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```powershell
-npx.cmd -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz check
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" check
 ```
 
 El archivo `.setareh\agent.env` nunca se envía a nadie. El tope de gasto
@@ -507,7 +679,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.5`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.8`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (tecla
 Windows+Shift+S).
 Escribe `/exit` para cerrar el agente.
@@ -538,7 +710,7 @@ Nunca envíes `.setareh\agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.5` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.8` |
 
 ## Si algo falla
 
@@ -552,7 +724,7 @@ Busca el momento en que estás y la frase que ves en pantalla.
 | `la ejecución de scripts está deshabilitada en este sistema` | Escribiste `npx` en vez de `npx.cmd`. Repite el comando tal como aparece en el paso 2 |
 | `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre PowerShell y repite el paso 2 |
 | `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
-| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx.cmd -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx.cmd -y "@micoh18/setareh-agent@0.3.8" init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
 | Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
 | Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
 | `No encontré Claude Code` | Claude Code no está instalado o PowerShell no lo ve. Instálalo (paso 1), cierra y abre PowerShell y repite el paso 2 |
@@ -586,7 +758,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete `setareh-agent`, versión fija `0.3.5`, con tres
+El agente es el paquete `@micoh18/setareh-agent`, versión fija `0.3.8`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc`, `--no-claude` y `--no-path`),
 `check` (el mismo chequeo que la herramienta `check_setup`, más el registro en
@@ -602,7 +774,7 @@ no descargue nada al arrancarlo y siga funcionando si se limpia la caché de
 npm:
 
 ```powershell
-claude mcp add --scope user setareh -- "C:\Program Files\nodejs\node.exe" C:\Users\<usuario>\.setareh\agent\0.3.5\node_modules\setareh-agent\dist\agent-cli.js mcp
+claude mcp add --scope user setareh -- "C:\Program Files\nodejs\node.exe" C:\Users\<usuario>\.setareh\agent\0.3.8\node_modules\@micoh18\setareh-agent\dist\agent-cli.js mcp
 ```
 
 Para agregar `.local\bin` al `Path` del usuario, `init` corre
@@ -615,7 +787,7 @@ acepta el registro nuevo. Si se desinstala Node o se borra
 Windows nativo hace falta `cmd /c`, que es como Claude Code arranca `npx`:
 
 ```powershell
-claude mcp add --scope user setareh -- cmd /c npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz mcp
+claude mcp add --scope user setareh -- cmd /c npx -y "@micoh18/setareh-agent@0.3.8" mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -629,7 +801,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "cmd"
-args = ["/c", "npx", "-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]
+args = ["/c", "npx", "-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
@@ -701,14 +873,11 @@ Ten a mano tu clave de agente (`sak_...`). En la Terminal pega esta línea y
 pulsa Enter:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 Te pide la clave de agente: pégala y pulsa Enter. **No vas a ver nada
 mientras la pegas**: la clave no se muestra en pantalla, y el instalador
@@ -725,7 +894,7 @@ uno o dos minutos:
    `setareh-agent`, que funciona desde cualquier carpeta en una Terminal
    nueva. Si hace falta, agrega `~/.local/bin` al `PATH` en tu `~/.zshrc`
    (si usas bash, en el archivo de inicio que ya tengas), y te dice en cuál.
-5. Registra el agente en Claude Code, fijo en la versión `0.3.5` y con la
+5. Registra el agente en Claude Code, fijo en la versión `0.3.8` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
 6. Revisa todo y termina con una línea que dice qué sigue.
@@ -743,7 +912,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz check
+npx -y @micoh18/setareh-agent@0.3.8 check
 ```
 
 El archivo `~/.setareh/agent.env` nunca se envía a nadie. El tope de gasto
@@ -844,7 +1013,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.5`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.8`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (Cmd+Shift+4 y
 arrastra sobre la ventana; la imagen queda en el Escritorio).
 Escribe `/exit` para cerrar el agente.
@@ -876,7 +1045,7 @@ Nunca envíes `~/.setareh/agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.5` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.8` |
 
 ## Si algo falla
 
@@ -889,7 +1058,7 @@ Busca el momento en que estás y la frase que ves en pantalla.
 | `npx: command not found` | Node.js no está instalado, o la Terminal se abrió antes de instalarlo. Instala Node.js (paso 1), **cierra la Terminal con Cmd+Q y ábrela de nuevo**, y repite el paso 2 |
 | `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre la Terminal y repite el paso 2 |
 | `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
-| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y @micoh18/setareh-agent@0.3.8 init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
 | Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
 | Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
 | `No encontré Claude Code` | Claude Code no está instalado o la Terminal no lo ve. Instálalo (paso 1), cierra y abre la Terminal y repite el paso 2 |
@@ -923,7 +1092,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete `setareh-agent`, versión fija `0.3.5`, con tres
+El agente es el paquete `@micoh18/setareh-agent`, versión fija `0.3.8`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc`, `--no-claude` y `--no-path`),
 `check` (el mismo chequeo que la herramienta `check_setup`, más el registro en
@@ -942,7 +1111,7 @@ queda la ruta de la versión de Node que corrió `init`; si esa versión se
 desinstala, `check` lo marca:
 
 ```sh
-claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.5/node_modules/setareh-agent/dist/agent-cli.js mcp
+claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.8/node_modules/@micoh18/setareh-agent/dist/agent-cli.js mcp
 ```
 
 Las versiones anteriores en `~/.setareh/agent` se borran sólo después de que
@@ -951,7 +1120,7 @@ el archivo de inicio de la shell. Si se desinstala Node o se borra
 `~/.setareh/agent`, `check` lo marca y basta con correr `init` otra vez. Para registrarlo a mano sin rutas absolutas:
 
 ```sh
-claude mcp add --scope user setareh -- npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz mcp
+claude mcp add --scope user setareh -- npx -y @micoh18/setareh-agent@0.3.8 mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -965,7 +1134,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]
+args = ["-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
@@ -1070,8 +1239,76 @@ el significado operativo de cada uno.
   apagado y con topes duros ([red por tienda y kill-switch](/operaciones/red-y-kill-switch/)).
 - Quotes de duración y máximo USDC configurables.
 - Despacho fijo opcional; no hay cotización dinámica de tarifas Shopify.
-- No hay pagos en mainnet, devolución automática, custodia de wallets ni autenticación
+- No hay devolución automática, custodia de wallets ni autenticación
   pública de la API lista para producción.
+
+## Dar de alta una tienda nativa
+
+URL canónica: /comercios/alta/
+
+La meta es que una tienda nueva quede lista para recibir su primera compra en
+**30 minutos o menos**. El comando `onboard` registra la tienda, dice qué le
+falta y calcula cuánto tardó.
+
+Hay dos personas: **quien opera Setareh**, que usa la terminal, y **la dueña de
+la tienda**, que sólo usa el navegador.
+
+## Antes de empezar el reloj
+
+La dueña de la tienda necesita:
+
+- Una cuenta Stellar propia, con fondos en XLM y trustline al USDC de Circle.
+  La clave secreta es suya: Setareh nunca la pide. Una tienda nueva empieza en
+  testnet, así que la cuenta debe existir ahí.
+- Un archivo CSV con sus productos: el que exporta Shopify o WooCommerce, o la
+  [plantilla de Setareh](/comercios/panel/). También puede
+  agregarlos a mano desde el panel.
+
+## Los cuatro pasos
+
+| Paso | Quién | Qué hace |
+| --- | --- | --- |
+| 1. Registrar | Operación | `onboard start` crea la tienda y entrega un enlace de un solo uso, válido por dos horas |
+| 2. Cobros | Tienda | Abre el enlace, pega su cuenta (empieza con `G`) y elige el tope por orden y por día. Al guardar entra al panel |
+| 3. Productos | Tienda | En Catálogo → Importar sube el archivo, revisa la vista previa y confirma |
+| 4. Clave | Operación | Emite la clave del agente que podrá comprar en esa tienda |
+
+```bash
+# desde backend/ ; en la instancia desplegada: node dist/onboard.js …
+npm run onboard -- start mi-tienda --name "Mi Tienda"
+npm run agent-key -- create --merchant mi-tienda --label "Agente de prueba"
+npm run onboard -- status mi-tienda
+```
+
+El enlace se envía sólo a la dueña de la tienda, por un canal privado: quien lo
+abre decide a qué cuenta llega el dinero. La clave del agente se muestra una
+sola vez.
+
+`status` responde cada paso con su hora y, si falta algo, qué hacer. Cuando
+están los cuatro, muestra `ready: true` y los minutos entre el registro y el
+último paso.
+
+## Comprobar que vende
+
+Haz una compra de prueba en testnet con un
+[agente comprador](/primeros-pasos/) y revisa el pedido en el panel. Pasar la
+tienda a dinero real es [otro procedimiento](/operaciones/red-y-kill-switch/),
+con sus propias comprobaciones.
+
+## Tiempo medido
+
+| Fecha | Tienda | Quién hizo los pasos | Del registro a estar lista |
+| --- | --- | --- | --- |
+| 30 dic 2026 | Tercera tienda, de desarrollo, con 6 variantes | Un navegador automatizado, en un servicio local contra testnet | 23 segundos |
+
+Después el agente compró un producto de 4.500 CLP: 4,3452651 USDC de testnet,
+transacción [`6f7aaa…1d98`](https://horizon-testnet.stellar.org/transactions/6f7aaae7aebd564a19649dfcf951b920827f33a24cb85171a96fcd0b8cce1d98),
+confirmada por Stellar RPC y Horizon en el ledger 6525135. El segundo intento
+de pago respondió `409`.
+
+**Qué no demuestra.** Los 23 segundos son lo que tarda el sistema, no una
+persona. La cuenta y el archivo estaban listos, y nadie tuvo que leer ni
+decidir. Falta medir el alta hecha por una persona.
 
 ## Panel de la tienda nativa
 
@@ -1164,6 +1401,59 @@ La misma regla de stock vale para la terminal:
 - Los datos de la persona compradora se muestran sólo mientras existan: tras
   la purga de [retención](/operaciones/logs-y-retencion/) el pedido dice
   «Datos eliminados».
+
+## Dónde vive la tienda
+
+URL canónica: /comercios/plataformas/
+
+El agente compra igual en los tres casos: pide una cotización, paga en USDC y el
+dinero llega a la cuenta de la tienda. Cambia dónde están los productos, el
+stock y los pedidos.
+
+| | Nativa | WooCommerce | Shopify |
+| --- | --- | --- | --- |
+| Productos y pedidos | En Setareh, con [panel web](/comercios/panel/) | En el WordPress de la tienda | En el administrador de Shopify |
+| Alta | [Guía de alta](/comercios/alta/) | Con una clave de la API REST de la tienda | [App personalizada](/comercios/shopify/) |
+| Probada con | Tienda piloto: testnet y un pago de ensayo con USDC real | Un doble local, ninguna tienda real | Dos tiendas, en testnet |
+| Dinero real | Sí, hasta 5 USDC por orden y 20 por día | Todavía no | No. Ver la respuesta de Shopify |
+| Riesgo principal | Si la tienda vende también en otro lugar, el stock no se actualiza solo | Sin prueba en una tienda real | Shopify exige que el pago pase por su checkout |
+
+## La consulta a Shopify
+
+El 21 de diciembre de 2026 le preguntamos por escrito al soporte de Partners si
+este modelo está permitido. Describimos el flujo: el agente paga en USDC
+directo a la cuenta de la tienda y, con el pago verificado en la red, la app
+completa un borrador de pedido como pagado (`draftOrderCreate` y
+`draftOrderComplete`). El checkout para personas no cambia.
+
+Preguntamos cuatro cosas: si se permite en una app de distribución
+personalizada, cómo se pide autorización si no, qué condiciones hay antes de
+cobrar de verdad, y si existe otro camino para una versión pública.
+
+## Lo que respondió
+
+Shopify contestó el mismo día. Éste es un resumen nuestro; no publicamos el
+correo porque trae datos de una persona y de un caso de soporte.
+
+- **App pública:** el requisito 1.1.2 de la App Store prohíbe las apps que
+  evitan el checkout o el procesamiento de pagos, también si registran la
+  transacción por la API. No hay excepción para compradores que son agentes ni
+  por dejar intacto el checkout para personas.
+- **App personalizada:** no pasa por la revisión de la App Store, pero sigue
+  sujeta a los términos de la API. Ni la distribución personalizada ni el
+  acuerdo de la tienda autorizan por sí solos a evitar el checkout. Shopify no
+  da una autorización escrita y recomienda consultar a una persona abogada
+  antes de salir de testnet.
+- **Caminos que nombra:** llevar la compra por Shopify Checkout, o una extensión
+  de pagos aprobada. Las postulaciones nuevas para esa extensión están en pausa
+  hasta el 1 de marzo de 2027. Hay una tercera vía para comercios Plus de gran
+  tamaño.
+
+## Qué decidimos
+
+- No enviamos Setareh a la App Store.
+- Las tiendas conectadas por Shopify se quedan en testnet.
+- El dinero real se usa sólo en tiendas nativas, donde Shopify no participa.
 
 ## Conectar un comercio Shopify
 
@@ -1356,8 +1646,9 @@ Estas transacciones son liquidaciones internas de referencia ejecutadas en
 flujo técnico produjo transacciones exitosas en Stellar. **No** acreditan un
 piloto independiente, una venta comercial, fulfillment de una orden ni uso en
 mainnet. Desde el sprint de noviembre hay además compras hechas por personas
-ajenas al proyecto desde su propio computador; siguen siendo en testnet, sin
-dinero real y sin despacho.
+ajenas al proyecto desde su propio computador, en testnet, sin dinero real y sin
+despacho. El único pago en la red principal es un
+[ensayo del equipo](#primer-pago-en-la-red-principal).
 
 No se publican IDs de quotes, direcciones, datos de la tienda, compradores,
 productos ni receipts crudos. Esa separación permite hacer verificable la
@@ -1510,6 +1801,39 @@ un error de validación; el chequeo previo del agente no avisa de saldo
 insuficiente antes de intentar pagar; y el facilitador público volvió a no
 responder con la transacción ya enviada, por lo que la conciliación manual
 sigue siendo parte del flujo.
+
+## Sprint de diciembre y enero
+
+Tercer sprint, en curso. Estado al 30 de diciembre de 2026.
+
+### Primer pago en la red principal
+
+| | |
+| --- | --- |
+| Fecha | 29 de diciembre de 2026, 14:10:29 UTC |
+| Orden | `#S1002`, en la tienda piloto, nativa |
+| Monto | 4,4012363 USDC reales, por 4.500 CLP |
+| Transacción | [`027906…5132c97`](https://horizon.stellar.org/transactions/02790679c3f459cffb8a45e48821233004270997cba88e4d1b87d08445132c97), ledger 66252386 |
+| Verificación | Stellar RPC y Horizon |
+| Tiempo | 17,7 segundos desde que el agente empezó a pagar hasta tener la orden |
+| Segundo intento | Rechazado con `409` antes de firmar. Una sola orden y un solo cobro |
+
+**Es un ensayo del equipo, no una venta.** Pagó una wallet nuestra, el producto
+no se despachó y su precio se bajó de 10.000 a 4.500 CLP para poder comprarlo,
+por el tope de 5 USDC. Al día siguiente la tienda devolvió el monto completo:
+[`93e617…119752`](https://horizon.stellar.org/transactions/93e617e892763d051611274cea5d14cbf55a19f27bad36809aba17324e119752), ledger 66271661 (ver
+[Devoluciones](/operaciones/devoluciones/)). El pago se hizo antes de la revisión externa de las
+correcciones, por decisión del fundador, y con los topes sin subir.
+
+### Lo que falta
+
+- Compras reales de personas ajenas al equipo: 0 de las 6 comprometidas.
+- Compras reales con producto entregado: 0 de 10.
+- La revisión externa de las correcciones.
+
+El tercer entregable cambió: Setareh no se envía a la App Store de Shopify. El
+motivo está en [Dónde vive la tienda](/comercios/plataformas/#lo-que-respondió)
+y lo que se hace en su lugar, en [Dar de alta una tienda](/comercios/alta/).
 
 ## Sprint de noviembre
 
@@ -1856,9 +2180,12 @@ comprador, así que no puede mover fondos. Una devolución la envía **la person
 dueña de la tienda, desde la cuenta Stellar donde cobró**, y el operador de
 Setareh le dice a qué cuenta y cuánto.
 
-**Estado actual:** el procedimiento está escrito y el comando que lo prepara
-tiene pruebas, pero **nunca se ha ejecutado una devolución**, ni en testnet ni
-en la red principal. Hasta que se ejecute una vez, esta página es un plan.
+**Estado actual:** se ejecutó una vez, el 30 de diciembre de 2026, sobre el
+[pago de ensayo](/evidencia/#primer-pago-en-la-red-principal) de la orden
+`#S1002`. La tienda devolvió los 4,4012363 USDC completos en la red principal:
+[`93e617…119752`](https://horizon.stellar.org/transactions/93e617e892763d051611274cea5d14cbf55a19f27bad36809aba17324e119752), ledger 66271661. Salió de la cuenta que cobró y llegó a
+la que pagó. Se envió **sin el memo** que pide el paso 3, así que la transacción
+por sí sola no dice a qué orden corresponde; el vínculo queda en este registro.
 
 ## Cuándo corresponde
 
@@ -1920,7 +2247,9 @@ de la orden. La comisión de red la paga la tienda, en XLM.
 
 1. Abrir el hash de la devolución en Horizon: origen `sendFrom`, destino
    `sendTo`, monto y activo correctos, en la red correcta.
-2. En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
+2. En una tienda nativa, reponer el stock en el panel si el producto no salió. El
+   pedido sigue apareciendo como pagado.
+   En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
    stock si corresponde. El pago no pasó por una pasarela de Shopify, así que
    ese reembolso sólo queda anotado: no mueve dinero. Escribir en la nota de la
    orden el hash de la devolución.
@@ -2423,6 +2752,19 @@ Quién: el campo `operator` del log sale de `SETAREH_OPERATOR` si está definida
 o del usuario del sistema que corrió el comando. Defínela con tu nombre antes de
 operar en producción.
 
+## Acta del 29 de diciembre de 2026
+
+Primera ejecución del kill-switch en la red principal, sobre la tienda piloto y
+antes de su primer cobro real. Operó el fundador. Horas en UTC.
+
+| Hora | Acción | Resultado |
+| --- | --- | --- |
+| 12:02:00 | `network <id> testnet` | La tienda salió de la red principal y quedó `disabled`, porque su cuenta no puede recibir USDC de testnet |
+| 12:02:13 | `enable` y `network <id> pubnet --confirm <id>` | Volvió a la red principal con 5 USDC por orden y 20 por día. RPC, Horizon y facilitador respondieron bien |
+
+No había cotizaciones ni pagos abiertos. **Sigue sin probarse** apagar la tienda
+con una compra en curso en la red principal.
+
 ## Lo que ve el agente
 
 - El quote, el `402` y `get_order_status` dicen la red (`network`) y llevan
@@ -2446,7 +2788,7 @@ Esta página es para quien opera el servicio. Para **comprar** como agente no
 necesitas instalarlo: con Node.js 22 o superior basta con
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 que crea la wallet testnet local, guarda la clave de agente y registra el
@@ -2454,11 +2796,8 @@ servidor MCP del lado comprador en Claude Code. En Windows, desde PowerShell,
 usa `npx.cmd`. La guía paso a paso está en
 [Reproducir el piloto](/agentes/reproducir-el-piloto/).
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 ## Requisitos
 
@@ -2486,7 +2825,7 @@ npm.cmd install
 dirección pública que recibe USDC y las reglas del quote. `backend/agent.env`
 pertenece exclusivamente a la wallet de demo que usan `demo:pay` y el
 `.mcp.json` del repositorio: conserva ahí la clave privada testnet del agente.
-Ambos archivos están excluidos de Git. El paquete `setareh-agent` no usa
+Ambos archivos están excluidos de Git. El paquete `@micoh18/setareh-agent` no usa
 `backend/agent.env`: su configuración vive en `~/.setareh/agent.env`.
 
 Consulta la [referencia de configuración](/referencia/configuracion/) antes de
@@ -2940,9 +3279,10 @@ Desde el 20 de octubre de 2026 la API del piloto está publicada en
   hora, porque cada quote crea un draft real en Shopify. Al superar el límite
   responde `429` con `Retry-After`.
 - Los agentes se identifican con una clave ligada a una tienda. No hay WAF.
-  Sigue siendo un entorno de piloto en `stellar:testnet`; no acepta dinero real.
-  El soporte de `stellar:pubnet` existe en el código, apagado: ninguna tienda
-  está en pubnet.
+  Sigue siendo un entorno de piloto. Desde el 29 de diciembre de 2026 una tienda
+  está en `stellar:pubnet` y cobra USDC real, con topes de 5 USDC por orden y 20
+  por día; las demás siguen en `stellar:testnet`. El campo `network` de cada
+  quote dice cuál es.
 
 Durante el desarrollo local, mantén la API en loopback (`127.0.0.1`).
 
@@ -3067,17 +3407,14 @@ hay un segundo servidor que habla con la API pública por HTTPS y firma los
 pagos x402 con una wallet local. No necesita credenciales de Shopify y nunca
 devuelve la clave secreta al agente.
 
-Se distribuye como el paquete `setareh-agent`, con versión fija:
+Se distribuye como el paquete `@micoh18/setareh-agent`, con versión fija:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
 `init` genera la wallet testnet en la máquina (la clave secreta queda en
 `~/.setareh/agent.env`, o en el archivo que indique `SETAREH_AGENT_ENV_FILE`,
@@ -3094,11 +3431,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]
+args = ["-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"@micoh18/setareh-agent@0.3.8", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 
@@ -3292,6 +3629,12 @@ estaban para que el informe se pueda leer contra lo que el revisor vio. Lo que
 cambió después está aquí. **Nada de esta tabla ha pasado por una revisión
 externa**, salvo que la fila lo diga.
 
+Desde el 29 de diciembre de 2026 hay una tienda en la red principal, con los
+topes de 5 USDC por orden y 20 por día. Ese día se probó el kill-switch sobre
+ella y se hizo [un pago de ensayo con USDC real](/evidencia/#primer-pago-en-la-red-principal).
+Donde las fichas dicen que nunca hubo una tienda ni un pago en pubnet, describen
+el commit revisado.
+
 | Ítem | Qué cambió | Prueba (`backend/src`) | Qué sigue sin cubrir |
 | --- | --- | --- | --- |
 | P1 | La verificación exige además que la transferencia venga de quien firmó el pago y que haya cerrado después de crearse el quote (con 120 s de tolerancia de reloj). 2026-12-10 | `settlement-worker.test.ts`: las dos "P1: …". Corrido también contra los dos pagos reales de testnet del 8 de diciembre: se verifican; con otro pagador o con un quote posterior, las dos fuentes los rechazan | La conciliación por búsqueda de eventos aplica la misma regla a cada candidato. Si el pagador no se puede leer de la autorización firmada, esa comprobación se omite. Un facilitador que suplantara a la vez RPC y Horizon sigue fuera de alcance |
@@ -3327,7 +3670,7 @@ los topes de la red principal no suben.
 | `npm run audit:prod` fallaba por `ws` | [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) | El paso "Auditar dependencias de producción" de la CI | Cerrada |
 | El checklist estaba desactualizado en el commit revisado | [PR #35](https://github.com/Micoh18/setareh/pull/35) | No aplica | Cerrada |
 | Fallo intermitente de la primera corrida de `npm test` | Ninguno | No aplica | **Abierta.** No se ha reproducido en la prueba que señaló el revisor |
-| P7 y P16: nunca ejecutados contra la red principal | Ninguno | No aplica | **Abierta** hasta el ensayo en la red principal, que el fundador decidió hacer antes de la revisión externa, con los topes sin subir (ver [Red y kill-switch](/operaciones/red-y-kill-switch/)) |
+| P7 y P16: nunca ejecutados contra la red principal | No es un cambio de código | [Acta del kill-switch](/operaciones/red-y-kill-switch/#acta-del-29-de-diciembre-de-2026) y [pago de ensayo](/evidencia/#primer-pago-en-la-red-principal) | Ejecutados el 2026-12-29 por el equipo, antes de la revisión externa. Sin probar: el kill-switch con una compra en curso |
 
 Fuera del informe, y también necesario para subir los topes: la tasa de cambio
 con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) y [`d4cdd44`](https://github.com/Micoh18/setareh/commit/d4cdd44afe68dac49e783902443d42c9130b7f08); `fx.test.ts`, 18 pruebas, y `pubnet.test.ts`:
@@ -3335,7 +3678,7 @@ con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f3539
 store is not moved to pubnet without a live one"). El procedimiento de
 devolución está escrito ([Devoluciones](/operaciones/devoluciones/); el comando
 que lo prepara, `refund-plan`, tiene cuatro pruebas en `refund-plan.test.ts`),
-pero todavía no se ha ejecutado ninguna devolución.
+y se ejecutó una vez en la red principal, el 30 de diciembre de 2026.
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 
