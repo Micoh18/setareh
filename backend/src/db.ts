@@ -94,6 +94,8 @@ export type MerchantRecord = {
   /** The operator renamed the store by command; for an environment store, SETAREH_MERCHANT_NAME no longer applies. */
   nameSetByOperator: boolean;
   activatedAt: string | null;
+  /** When the store was registered; null for those registered before this was recorded. */
+  createdAt: string | null;
 };
 
 /** Ids a native store may take: they double as its `shop_domain`, so they can never look like a domain. */
@@ -325,6 +327,9 @@ export class SetarehDatabase {
     if (!merchantColumns.some((column) => column.name === "platform")) {
       // Every store before this column was a Shopify store.
       this.db.exec("ALTER TABLE merchant ADD COLUMN platform TEXT NOT NULL DEFAULT 'shopify'");
+    }
+    if (!merchantColumns.some((column) => column.name === "created_at")) {
+      this.db.exec("ALTER TABLE merchant ADD COLUMN created_at TEXT");
     }
     const setupTokenColumns = this.db.prepare("PRAGMA table_info(merchant_setup_token)").all() as Array<{ name: string }>;
     if (!setupTokenColumns.some((column) => column.name === "used_at")) {
@@ -896,7 +901,7 @@ export class SetarehDatabase {
     if (!name) throw new Error("A native store needs a name.");
     // A Shopify store's id is the handle of its domain, so the id alone covers both kinds of store.
     if (this.getMerchant(input.id) || this.getMerchantByShop(input.id)) throw new Error(`A store with id ${input.id} is already registered.`);
-    this.db.prepare("INSERT INTO merchant (id, name, platform, shop_domain, stellar_recipient, status, configured_by) VALUES (?, ?, 'native', ?, '', 'pending_setup', 'owner')").run(input.id, name, input.id);
+    this.db.prepare("INSERT INTO merchant (id, name, platform, shop_domain, stellar_recipient, status, configured_by, created_at) VALUES (?, ?, 'native', ?, '', 'pending_setup', 'owner', ?)").run(input.id, name, input.id, now());
     log("info", "merchant.registered", { merchantId: input.id, status: "pending_setup" });
     return this.getMerchant(input.id)!;
   }
@@ -925,6 +930,12 @@ export class SetarehDatabase {
   listNativeVariants(merchantId: string): NativeVariantRecord[] {
     const rows = this.db.prepare(`${NATIVE_VARIANT_SELECT} WHERE v.merchant_id = ? ORDER BY p.title, v.title, v.sku`).all(merchantId) as Array<Record<string, unknown>>;
     return rows.map(nativeVariantFromRow);
+  }
+
+  /** When the store's first product was loaded; null while it has none. */
+  firstNativeProductAt(merchantId: string): string | null {
+    const row = this.db.prepare("SELECT MIN(created_at) AS at FROM native_product WHERE merchant_id = ?").get(merchantId) as { at: string | null };
+    return row.at;
   }
 
   getNativeVariant(merchantId: string, id: string): NativeVariantRecord | undefined {
@@ -1439,7 +1450,7 @@ export class SetarehDatabase {
     return {
       id: String(row.id), name: String(row.name), platform: row.platform === "native" ? "native" : row.platform === "woocommerce" ? "woocommerce" : "shopify", shopDomain: String(row.shop_domain), shopifyCredentialsRef: String(row.shopify_credentials_ref), stellarRecipient: String(row.stellar_recipient),
       network: String(row.network), maxOrderUsdc: amount(row.max_order_usdc), maxDayUsdc: amount(row.max_day_usdc), status: row.status as MerchantStatus,
-      configuredBy: row.configured_by === "owner" ? "owner" : "env", nameSetByOperator: Number(row.name_set_by_operator ?? 0) === 1, activatedAt: row.activated_at === null || row.activated_at === undefined ? null : String(row.activated_at),
+      configuredBy: row.configured_by === "owner" ? "owner" : "env", nameSetByOperator: Number(row.name_set_by_operator ?? 0) === 1, createdAt: row.created_at === null || row.created_at === undefined ? null : String(row.created_at), activatedAt: row.activated_at === null || row.activated_at === undefined ? null : String(row.activated_at),
     };
   }
 
