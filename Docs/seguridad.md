@@ -219,7 +219,7 @@ con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f3539
 store is not moved to pubnet without a live one"). El procedimiento de
 devolución está escrito ([Devoluciones](/operaciones/devoluciones/); el comando
 que lo prepara, `refund-plan`, tiene cuatro pruebas en `refund-plan.test.ts`),
-pero todavía no se ha ejecutado ninguna devolución.
+y se ejecutó una vez en la red principal, el 30 de diciembre de 2026.
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 

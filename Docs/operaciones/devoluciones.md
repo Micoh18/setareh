@@ -8,10 +8,12 @@ comprador, así que no puede mover fondos. Una devolución la envía **la person
 dueña de la tienda, desde la cuenta Stellar donde cobró**, y el operador de
 Setareh le dice a qué cuenta y cuánto.
 
-**Estado actual:** el procedimiento está escrito y el comando que lo prepara
-tiene pruebas, pero **nunca se ha ejecutado una devolución**, ni en testnet ni
-en la red principal. Hasta que se ejecute una vez, esta página es un plan. La
-primera se hará sobre el [pago de ensayo del 29 de diciembre](/evidencia/#primer-pago-en-la-red-principal).
+**Estado actual:** se ejecutó una vez, el 30 de diciembre de 2026, sobre el
+[pago de ensayo](/evidencia/#primer-pago-en-la-red-principal) de la orden
+`#S1002`. La tienda devolvió los 4,4012363 USDC completos en la red principal:
+[`93e617…119752`](https://horizon.stellar.org/transactions/93e617e892763d051611274cea5d14cbf55a19f27bad36809aba17324e119752), ledger 66271661. Salió de la cuenta que cobró y llegó a
+la que pagó. Se envió **sin el memo** que pide el paso 3, así que la transacción
+por sí sola no dice a qué orden corresponde; el vínculo queda en este registro.
 
 ## Cuándo corresponde
 
@@ -73,7 +75,9 @@ de la orden. La comisión de red la paga la tienda, en XLM.
 
 1. Abrir el hash de la devolución en Horizon: origen `sendFrom`, destino
    `sendTo`, monto y activo correctos, en la red correcta.
-2. En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
+2. En una tienda nativa, reponer el stock en el panel si el producto no salió. El
+   pedido sigue apareciendo como pagado.
+   En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
    stock si corresponde. El pago no pasó por una pasarela de Shopify, así que
    ese reembolso sólo queda anotado: no mueve dinero. Escribir en la nota de la
    orden el hash de la devolución.

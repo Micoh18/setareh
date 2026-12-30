@@ -183,15 +183,16 @@ Tercer sprint, en curso. Estado al 30 de diciembre de 2026.
 | Segundo intento | Rechazado con `409` antes de firmar. Una sola orden y un solo cobro |
 
 **Es un ensayo del equipo, no una venta.** Pagó una wallet nuestra, el producto
-no se despachó y su precio se bajó de 10.000 a 4.500 CLP sólo para esa compra,
-por el tope de 5 USDC. Se hizo antes de la revisión externa de las
+no se despachó y su precio se bajó de 10.000 a 4.500 CLP para poder comprarlo,
+por el tope de 5 USDC. Al día siguiente la tienda devolvió el monto completo:
+[`93e617…119752`](https://horizon.stellar.org/transactions/93e617e892763d051611274cea5d14cbf55a19f27bad36809aba17324e119752), ledger 66271661 (ver
+[Devoluciones](/operaciones/devoluciones/)). El pago se hizo antes de la revisión externa de las
 correcciones, por decisión del fundador, y con los topes sin subir.
 
 ### Lo que falta
 
 - Compras reales de personas ajenas al equipo: 0 de las 6 comprometidas.
 - Compras reales con producto entregado: 0 de 10.
-- Una devolución en la red principal.
 - La revisión externa de las correcciones.
 
 El tercer entregable cambió: Setareh no se envía a la App Store de Shopify. El

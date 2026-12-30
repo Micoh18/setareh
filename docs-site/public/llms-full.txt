@@ -1070,7 +1070,7 @@ el significado operativo de cada uno.
   apagado y con topes duros ([red por tienda y kill-switch](/operaciones/red-y-kill-switch/)).
 - Quotes de duración y máximo USDC configurables.
 - Despacho fijo opcional; no hay cotización dinámica de tarifas Shopify.
-- No hay pagos en mainnet, devolución automática, custodia de wallets ni autenticación
+- No hay devolución automática, custodia de wallets ni autenticación
   pública de la API lista para producción.
 
 ## Dar de alta una tienda nativa
@@ -1650,15 +1650,16 @@ Tercer sprint, en curso. Estado al 30 de diciembre de 2026.
 | Segundo intento | Rechazado con `409` antes de firmar. Una sola orden y un solo cobro |
 
 **Es un ensayo del equipo, no una venta.** Pagó una wallet nuestra, el producto
-no se despachó y su precio se bajó de 10.000 a 4.500 CLP sólo para esa compra,
-por el tope de 5 USDC. Se hizo antes de la revisión externa de las
+no se despachó y su precio se bajó de 10.000 a 4.500 CLP para poder comprarlo,
+por el tope de 5 USDC. Al día siguiente la tienda devolvió el monto completo:
+[`93e617…119752`](https://horizon.stellar.org/transactions/93e617e892763d051611274cea5d14cbf55a19f27bad36809aba17324e119752), ledger 66271661 (ver
+[Devoluciones](/operaciones/devoluciones/)). El pago se hizo antes de la revisión externa de las
 correcciones, por decisión del fundador, y con los topes sin subir.
 
 ### Lo que falta
 
 - Compras reales de personas ajenas al equipo: 0 de las 6 comprometidas.
 - Compras reales con producto entregado: 0 de 10.
-- Una devolución en la red principal.
 - La revisión externa de las correcciones.
 
 El tercer entregable cambió: Setareh no se envía a la App Store de Shopify. El
@@ -2010,10 +2011,12 @@ comprador, así que no puede mover fondos. Una devolución la envía **la person
 dueña de la tienda, desde la cuenta Stellar donde cobró**, y el operador de
 Setareh le dice a qué cuenta y cuánto.
 
-**Estado actual:** el procedimiento está escrito y el comando que lo prepara
-tiene pruebas, pero **nunca se ha ejecutado una devolución**, ni en testnet ni
-en la red principal. Hasta que se ejecute una vez, esta página es un plan. La
-primera se hará sobre el [pago de ensayo del 29 de diciembre](/evidencia/#primer-pago-en-la-red-principal).
+**Estado actual:** se ejecutó una vez, el 30 de diciembre de 2026, sobre el
+[pago de ensayo](/evidencia/#primer-pago-en-la-red-principal) de la orden
+`#S1002`. La tienda devolvió los 4,4012363 USDC completos en la red principal:
+[`93e617…119752`](https://horizon.stellar.org/transactions/93e617e892763d051611274cea5d14cbf55a19f27bad36809aba17324e119752), ledger 66271661. Salió de la cuenta que cobró y llegó a
+la que pagó. Se envió **sin el memo** que pide el paso 3, así que la transacción
+por sí sola no dice a qué orden corresponde; el vínculo queda en este registro.
 
 ## Cuándo corresponde
 
@@ -2075,7 +2078,9 @@ de la orden. La comisión de red la paga la tienda, en XLM.
 
 1. Abrir el hash de la devolución en Horizon: origen `sendFrom`, destino
    `sendTo`, monto y activo correctos, en la red correcta.
-2. En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
+2. En una tienda nativa, reponer el stock en el panel si el producto no salió. El
+   pedido sigue apareciendo como pagado.
+   En el administrador de Shopify, reembolsar o cancelar la orden y reponer el
    stock si corresponde. El pago no pasó por una pasarela de Shopify, así que
    ese reembolso sólo queda anotado: no mueve dinero. Escribir en la nota de la
    orden el hash de la devolución.
@@ -3510,7 +3515,7 @@ con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f3539
 store is not moved to pubnet without a live one"). El procedimiento de
 devolución está escrito ([Devoluciones](/operaciones/devoluciones/); el comando
 que lo prepara, `refund-plan`, tiene cuatro pruebas en `refund-plan.test.ts`),
-pero todavía no se ha ejecutado ninguna devolución.
+y se ejecutó una vez en la red principal, el 30 de diciembre de 2026.
 
 ### P1 · Verificación en RPC y Horizon antes de completar
 
