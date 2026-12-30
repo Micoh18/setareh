@@ -64,6 +64,8 @@ export default defineConfig({
             { slug: 'agentes/checkout' },
             { slug: 'agentes/reproducir-el-piloto' },
             { slug: 'agentes/reproducir-el-piloto-windows' },
+            { slug: 'comercios/plataformas' },
+            { slug: 'comercios/alta' },
             { slug: 'comercios/shopify' },
             { slug: 'comercios/panel' },
             { slug: 'agentes' },

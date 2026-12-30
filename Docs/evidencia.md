@@ -10,8 +10,9 @@ Estas transacciones son liquidaciones internas de referencia ejecutadas en
 flujo técnico produjo transacciones exitosas en Stellar. **No** acreditan un
 piloto independiente, una venta comercial, fulfillment de una orden ni uso en
 mainnet. Desde el sprint de noviembre hay además compras hechas por personas
-ajenas al proyecto desde su propio computador; siguen siendo en testnet, sin
-dinero real y sin despacho.
+ajenas al proyecto desde su propio computador, en testnet, sin dinero real y sin
+despacho. El único pago en la red principal es un
+[ensayo del equipo](#primer-pago-en-la-red-principal).
 
 No se publican IDs de quotes, direcciones, datos de la tienda, compradores,
 productos ni receipts crudos. Esa separación permite hacer verificable la
@@ -164,6 +165,38 @@ un error de validación; el chequeo previo del agente no avisa de saldo
 insuficiente antes de intentar pagar; y el facilitador público volvió a no
 responder con la transacción ya enviada, por lo que la conciliación manual
 sigue siendo parte del flujo.
+
+## Sprint de diciembre y enero
+
+Tercer sprint, en curso. Estado al 30 de diciembre de 2026.
+
+### Primer pago en la red principal
+
+| | |
+| --- | --- |
+| Fecha | 29 de diciembre de 2026, 14:10:29 UTC |
+| Orden | `#S1002`, en la tienda piloto, nativa |
+| Monto | 4,4012363 USDC reales, por 4.500 CLP |
+| Transacción | [`027906…5132c97`](https://horizon.stellar.org/transactions/02790679c3f459cffb8a45e48821233004270997cba88e4d1b87d08445132c97), ledger 66252386 |
+| Verificación | Stellar RPC y Horizon |
+| Tiempo | 17,7 segundos desde que el agente empezó a pagar hasta tener la orden |
+| Segundo intento | Rechazado con `409` antes de firmar. Una sola orden y un solo cobro |
+
+**Es un ensayo del equipo, no una venta.** Pagó una wallet nuestra, el producto
+no se despachó y su precio se bajó de 10.000 a 4.500 CLP sólo para esa compra,
+por el tope de 5 USDC. Se hizo antes de la revisión externa de las
+correcciones, por decisión del fundador, y con los topes sin subir.
+
+### Lo que falta
+
+- Compras reales de personas ajenas al equipo: 0 de las 6 comprometidas.
+- Compras reales con producto entregado: 0 de 10.
+- Una devolución en la red principal.
+- La revisión externa de las correcciones.
+
+El tercer entregable cambió: Setareh no se envía a la App Store de Shopify. El
+motivo está en [Dónde vive la tienda](/comercios/plataformas/#lo-que-respondió)
+y lo que se hace en su lugar, en [Dar de alta una tienda](/comercios/alta/).
 
 ## Sprint de noviembre
 

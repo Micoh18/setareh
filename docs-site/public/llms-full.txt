@@ -1073,6 +1073,74 @@ el significado operativo de cada uno.
 - No hay pagos en mainnet, devolución automática, custodia de wallets ni autenticación
   pública de la API lista para producción.
 
+## Dar de alta una tienda nativa
+
+URL canónica: /comercios/alta/
+
+La meta es que una tienda nueva quede lista para recibir su primera compra en
+**30 minutos o menos**. El comando `onboard` registra la tienda, dice qué le
+falta y calcula cuánto tardó.
+
+Hay dos personas: **quien opera Setareh**, que usa la terminal, y **la dueña de
+la tienda**, que sólo usa el navegador.
+
+## Antes de empezar el reloj
+
+La dueña de la tienda necesita:
+
+- Una cuenta Stellar propia, con fondos en XLM y trustline al USDC de Circle.
+  La clave secreta es suya: Setareh nunca la pide. Una tienda nueva empieza en
+  testnet, así que la cuenta debe existir ahí.
+- Un archivo CSV con sus productos: el que exporta Shopify o WooCommerce, o la
+  [plantilla de Setareh](/comercios/panel/). También puede
+  agregarlos a mano desde el panel.
+
+## Los cuatro pasos
+
+| Paso | Quién | Qué hace |
+| --- | --- | --- |
+| 1. Registrar | Operación | `onboard start` crea la tienda y entrega un enlace de un solo uso, válido por dos horas |
+| 2. Cobros | Tienda | Abre el enlace, pega su cuenta (empieza con `G`) y elige el tope por orden y por día. Al guardar entra al panel |
+| 3. Productos | Tienda | En Catálogo → Importar sube el archivo, revisa la vista previa y confirma |
+| 4. Clave | Operación | Emite la clave del agente que podrá comprar en esa tienda |
+
+```bash
+# desde backend/ ; en la instancia desplegada: node dist/onboard.js …
+npm run onboard -- start mi-tienda --name "Mi Tienda"
+npm run agent-key -- create --merchant mi-tienda --label "Agente de prueba"
+npm run onboard -- status mi-tienda
+```
+
+El enlace se envía sólo a la dueña de la tienda, por un canal privado: quien lo
+abre decide a qué cuenta llega el dinero. La clave del agente se muestra una
+sola vez.
+
+`status` responde cada paso con su hora y, si falta algo, qué hacer. Cuando
+están los cuatro, muestra `ready: true` y los minutos entre el registro y el
+último paso.
+
+## Comprobar que vende
+
+Haz una compra de prueba en testnet con un
+[agente comprador](/primeros-pasos/) y revisa el pedido en el panel. Pasar la
+tienda a dinero real es [otro procedimiento](/operaciones/red-y-kill-switch/),
+con sus propias comprobaciones.
+
+## Tiempo medido
+
+| Fecha | Tienda | Quién hizo los pasos | Del registro a estar lista |
+| --- | --- | --- | --- |
+| 30 dic 2026 | Tercera tienda, de desarrollo, con 6 variantes | Un navegador automatizado, en un servicio local contra testnet | 23 segundos |
+
+Después el agente compró un producto de 4.500 CLP: 4,3452651 USDC de testnet,
+transacción [`6f7aaa…1d98`](https://horizon-testnet.stellar.org/transactions/6f7aaae7aebd564a19649dfcf951b920827f33a24cb85171a96fcd0b8cce1d98),
+confirmada por Stellar RPC y Horizon en el ledger 6525135. El segundo intento
+de pago respondió `409`.
+
+**Qué no demuestra.** Los 23 segundos son lo que tarda el sistema, no una
+persona. La cuenta y el archivo estaban listos, y nadie tuvo que leer ni
+decidir. Falta medir el alta hecha por una persona.
+
 ## Panel de la tienda nativa
 
 URL canónica: /comercios/panel/
@@ -1164,6 +1232,59 @@ La misma regla de stock vale para la terminal:
 - Los datos de la persona compradora se muestran sólo mientras existan: tras
   la purga de [retención](/operaciones/logs-y-retencion/) el pedido dice
   «Datos eliminados».
+
+## Dónde vive la tienda
+
+URL canónica: /comercios/plataformas/
+
+El agente compra igual en los tres casos: pide una cotización, paga en USDC y el
+dinero llega a la cuenta de la tienda. Cambia dónde están los productos, el
+stock y los pedidos.
+
+| | Nativa | WooCommerce | Shopify |
+| --- | --- | --- | --- |
+| Productos y pedidos | En Setareh, con [panel web](/comercios/panel/) | En el WordPress de la tienda | En el administrador de Shopify |
+| Alta | [Guía de alta](/comercios/alta/) | Con una clave de la API REST de la tienda | [App personalizada](/comercios/shopify/) |
+| Probada con | Tienda piloto: testnet y un pago de ensayo con USDC real | Un doble local, ninguna tienda real | Dos tiendas, en testnet |
+| Dinero real | Sí, hasta 5 USDC por orden y 20 por día | Todavía no | No. Ver la respuesta de Shopify |
+| Riesgo principal | Si la tienda vende también en otro lugar, el stock no se actualiza solo | Sin prueba en una tienda real | Shopify exige que el pago pase por su checkout |
+
+## La consulta a Shopify
+
+El 21 de diciembre de 2026 le preguntamos por escrito al soporte de Partners si
+este modelo está permitido. Describimos el flujo: el agente paga en USDC
+directo a la cuenta de la tienda y, con el pago verificado en la red, la app
+completa un borrador de pedido como pagado (`draftOrderCreate` y
+`draftOrderComplete`). El checkout para personas no cambia.
+
+Preguntamos cuatro cosas: si se permite en una app de distribución
+personalizada, cómo se pide autorización si no, qué condiciones hay antes de
+cobrar de verdad, y si existe otro camino para una versión pública.
+
+## Lo que respondió
+
+Shopify contestó el mismo día. Éste es un resumen nuestro; no publicamos el
+correo porque trae datos de una persona y de un caso de soporte.
+
+- **App pública:** el requisito 1.1.2 de la App Store prohíbe las apps que
+  evitan el checkout o el procesamiento de pagos, también si registran la
+  transacción por la API. No hay excepción para compradores que son agentes ni
+  por dejar intacto el checkout para personas.
+- **App personalizada:** no pasa por la revisión de la App Store, pero sigue
+  sujeta a los términos de la API. Ni la distribución personalizada ni el
+  acuerdo de la tienda autorizan por sí solos a evitar el checkout. Shopify no
+  da una autorización escrita y recomienda consultar a una persona abogada
+  antes de salir de testnet.
+- **Caminos que nombra:** llevar la compra por Shopify Checkout, o una extensión
+  de pagos aprobada. Las postulaciones nuevas para esa extensión están en pausa
+  hasta el 1 de marzo de 2027. Hay una tercera vía para comercios Plus de gran
+  tamaño.
+
+## Qué decidimos
+
+- No enviamos Setareh a la App Store.
+- Las tiendas conectadas por Shopify se quedan en testnet.
+- El dinero real se usa sólo en tiendas nativas, donde Shopify no participa.
 
 ## Conectar un comercio Shopify
 
@@ -1356,8 +1477,9 @@ Estas transacciones son liquidaciones internas de referencia ejecutadas en
 flujo técnico produjo transacciones exitosas en Stellar. **No** acreditan un
 piloto independiente, una venta comercial, fulfillment de una orden ni uso en
 mainnet. Desde el sprint de noviembre hay además compras hechas por personas
-ajenas al proyecto desde su propio computador; siguen siendo en testnet, sin
-dinero real y sin despacho.
+ajenas al proyecto desde su propio computador, en testnet, sin dinero real y sin
+despacho. El único pago en la red principal es un
+[ensayo del equipo](#primer-pago-en-la-red-principal).
 
 No se publican IDs de quotes, direcciones, datos de la tienda, compradores,
 productos ni receipts crudos. Esa separación permite hacer verificable la
@@ -1510,6 +1632,38 @@ un error de validación; el chequeo previo del agente no avisa de saldo
 insuficiente antes de intentar pagar; y el facilitador público volvió a no
 responder con la transacción ya enviada, por lo que la conciliación manual
 sigue siendo parte del flujo.
+
+## Sprint de diciembre y enero
+
+Tercer sprint, en curso. Estado al 30 de diciembre de 2026.
+
+### Primer pago en la red principal
+
+| | |
+| --- | --- |
+| Fecha | 29 de diciembre de 2026, 14:10:29 UTC |
+| Orden | `#S1002`, en la tienda piloto, nativa |
+| Monto | 4,4012363 USDC reales, por 4.500 CLP |
+| Transacción | [`027906…5132c97`](https://horizon.stellar.org/transactions/02790679c3f459cffb8a45e48821233004270997cba88e4d1b87d08445132c97), ledger 66252386 |
+| Verificación | Stellar RPC y Horizon |
+| Tiempo | 17,7 segundos desde que el agente empezó a pagar hasta tener la orden |
+| Segundo intento | Rechazado con `409` antes de firmar. Una sola orden y un solo cobro |
+
+**Es un ensayo del equipo, no una venta.** Pagó una wallet nuestra, el producto
+no se despachó y su precio se bajó de 10.000 a 4.500 CLP sólo para esa compra,
+por el tope de 5 USDC. Se hizo antes de la revisión externa de las
+correcciones, por decisión del fundador, y con los topes sin subir.
+
+### Lo que falta
+
+- Compras reales de personas ajenas al equipo: 0 de las 6 comprometidas.
+- Compras reales con producto entregado: 0 de 10.
+- Una devolución en la red principal.
+- La revisión externa de las correcciones.
+
+El tercer entregable cambió: Setareh no se envía a la App Store de Shopify. El
+motivo está en [Dónde vive la tienda](/comercios/plataformas/#lo-que-respondió)
+y lo que se hace en su lugar, en [Dar de alta una tienda](/comercios/alta/).
 
 ## Sprint de noviembre
 
@@ -1858,7 +2012,8 @@ Setareh le dice a qué cuenta y cuánto.
 
 **Estado actual:** el procedimiento está escrito y el comando que lo prepara
 tiene pruebas, pero **nunca se ha ejecutado una devolución**, ni en testnet ni
-en la red principal. Hasta que se ejecute una vez, esta página es un plan.
+en la red principal. Hasta que se ejecute una vez, esta página es un plan. La
+primera se hará sobre el [pago de ensayo del 29 de diciembre](/evidencia/#primer-pago-en-la-red-principal).
 
 ## Cuándo corresponde
 
@@ -2423,6 +2578,19 @@ Quién: el campo `operator` del log sale de `SETAREH_OPERATOR` si está definida
 o del usuario del sistema que corrió el comando. Defínela con tu nombre antes de
 operar en producción.
 
+## Acta del 29 de diciembre de 2026
+
+Primera ejecución del kill-switch en la red principal, sobre la tienda piloto y
+antes de su primer cobro real. Operó el fundador. Horas en UTC.
+
+| Hora | Acción | Resultado |
+| --- | --- | --- |
+| 12:02:00 | `network <id> testnet` | La tienda salió de la red principal y quedó `disabled`, porque su cuenta no puede recibir USDC de testnet |
+| 12:02:13 | `enable` y `network <id> pubnet --confirm <id>` | Volvió a la red principal con 5 USDC por orden y 20 por día. RPC, Horizon y facilitador respondieron bien |
+
+No había cotizaciones ni pagos abiertos. **Sigue sin probarse** apagar la tienda
+con una compra en curso en la red principal.
+
 ## Lo que ve el agente
 
 - El quote, el `402` y `get_order_status` dicen la red (`network`) y llevan
@@ -2940,9 +3108,10 @@ Desde el 20 de octubre de 2026 la API del piloto está publicada en
   hora, porque cada quote crea un draft real en Shopify. Al superar el límite
   responde `429` con `Retry-After`.
 - Los agentes se identifican con una clave ligada a una tienda. No hay WAF.
-  Sigue siendo un entorno de piloto en `stellar:testnet`; no acepta dinero real.
-  El soporte de `stellar:pubnet` existe en el código, apagado: ninguna tienda
-  está en pubnet.
+  Sigue siendo un entorno de piloto. Desde el 29 de diciembre de 2026 una tienda
+  está en `stellar:pubnet` y cobra USDC real, con topes de 5 USDC por orden y 20
+  por día; las demás siguen en `stellar:testnet`. El campo `network` de cada
+  quote dice cuál es.
 
 Durante el desarrollo local, mantén la API en loopback (`127.0.0.1`).
 
@@ -3292,6 +3461,12 @@ estaban para que el informe se pueda leer contra lo que el revisor vio. Lo que
 cambió después está aquí. **Nada de esta tabla ha pasado por una revisión
 externa**, salvo que la fila lo diga.
 
+Desde el 29 de diciembre de 2026 hay una tienda en la red principal, con los
+topes de 5 USDC por orden y 20 por día. Ese día se probó el kill-switch sobre
+ella y se hizo [un pago de ensayo con USDC real](/evidencia/#primer-pago-en-la-red-principal).
+Donde las fichas dicen que nunca hubo una tienda ni un pago en pubnet, describen
+el commit revisado.
+
 | Ítem | Qué cambió | Prueba (`backend/src`) | Qué sigue sin cubrir |
 | --- | --- | --- | --- |
 | P1 | La verificación exige además que la transferencia venga de quien firmó el pago y que haya cerrado después de crearse el quote (con 120 s de tolerancia de reloj). 2026-12-10 | `settlement-worker.test.ts`: las dos "P1: …". Corrido también contra los dos pagos reales de testnet del 8 de diciembre: se verifican; con otro pagador o con un quote posterior, las dos fuentes los rechazan | La conciliación por búsqueda de eventos aplica la misma regla a cada candidato. Si el pagador no se puede leer de la autorización firmada, esa comprobación se omite. Un facilitador que suplantara a la vez RPC y Horizon sigue fuera de alcance |
@@ -3327,7 +3502,7 @@ los topes de la red principal no suben.
 | `npm run audit:prod` fallaba por `ws` | [`ae43836`](https://github.com/Micoh18/setareh/commit/ae43836) | El paso "Auditar dependencias de producción" de la CI | Cerrada |
 | El checklist estaba desactualizado en el commit revisado | [PR #35](https://github.com/Micoh18/setareh/pull/35) | No aplica | Cerrada |
 | Fallo intermitente de la primera corrida de `npm test` | Ninguno | No aplica | **Abierta.** No se ha reproducido en la prueba que señaló el revisor |
-| P7 y P16: nunca ejecutados contra la red principal | Ninguno | No aplica | **Abierta** hasta el ensayo en la red principal, que el fundador decidió hacer antes de la revisión externa, con los topes sin subir (ver [Red y kill-switch](/operaciones/red-y-kill-switch/)) |
+| P7 y P16: nunca ejecutados contra la red principal | No es un cambio de código | [Acta del kill-switch](/operaciones/red-y-kill-switch/#acta-del-29-de-diciembre-de-2026) y [pago de ensayo](/evidencia/#primer-pago-en-la-red-principal) | Ejecutados el 2026-12-29 por el equipo, antes de la revisión externa. Sin probar: el kill-switch con una compra en curso |
 
 Fuera del informe, y también necesario para subir los topes: la tasa de cambio
 con fuente y hora ([`c3f3539`](https://github.com/Micoh18/setareh/commit/c3f353915b26a1967cdbf92a9f6caf6823dc9595) y [`d4cdd44`](https://github.com/Micoh18/setareh/commit/d4cdd44afe68dac49e783902443d42c9130b7f08); `fx.test.ts`, 18 pruebas, y `pubnet.test.ts`:

@@ -10,7 +10,8 @@ Setareh le dice a qué cuenta y cuánto.
 
 **Estado actual:** el procedimiento está escrito y el comando que lo prepara
 tiene pruebas, pero **nunca se ha ejecutado una devolución**, ni en testnet ni
-en la red principal. Hasta que se ejecute una vez, esta página es un plan.
+en la red principal. Hasta que se ejecute una vez, esta página es un plan. La
+primera se hará sobre el [pago de ensayo del 29 de diciembre](/evidencia/#primer-pago-en-la-red-principal).
 
 ## Cuándo corresponde
 
