@@ -93,7 +93,7 @@ export async function checkSetup(env: AgentEnv, options: { fetchImpl?: typeof fe
   add("node", nodeMajor >= MIN_NODE_MAJOR, nodeMajor >= RECOMMENDED_NODE_MAJOR ? `Node ${process.versions.node}` : `Node ${process.versions.node}; se recomienda ${RECOMMENDED_NODE_MAJOR} o superior`);
   add("agent.env", existsSync(env.file), existsSync(env.file) ? `Encontrado en ${env.file}` : `No existe ${env.file}`);
   add("SETAREH_API_URL", Boolean(env.apiUrl), env.apiUrl ?? "Falta SETAREH_API_URL");
-  const maxUsdc = Number(env.maxUsdc ?? "");
+  const maxUsdc = spendingLimit(Number(env.maxUsdc ?? ""), env.network?.trim() === PUBNET ? PUBNET : TESTNET);
   const maxOk = Number.isFinite(maxUsdc) && maxUsdc > 0;
   add("AGENT_MAX_USDC", maxOk, maxOk ? `Tope local ${maxUsdc} USDC por pago` : "AGENT_MAX_USDC debe ser un número positivo");
 
@@ -198,6 +198,14 @@ function decodePaymentRequired(response: Response) {
  * and the local spending limit, and only then signs and retries. Any non-402 answer to the first
  * request means nothing was signed; this is how a repeated quote is rejected (409).
  */
+/** The most this agent signs per payment with real money, whatever agent.env says. */
+export const MAINNET_MAX_USDC = "5";
+
+/** The limit that applies: agent.env can lower the real-money ceiling, never raise it. */
+export function spendingLimit(maxUsdc: number, network: StellarNetwork) {
+  return network === PUBNET ? Math.min(maxUsdc, Number(MAINNET_MAX_USDC)) : maxUsdc;
+}
+
 export async function payQuote(input: { apiUrl: string; quoteId: string; secret: string; maxUsdc: number; agentKey?: string; network?: StellarNetwork; rpcUrl?: string; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void> }): Promise<PayOutcome> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const endpoint = new URL(`/v1/quotes/${input.quoteId}/pay-and-place`, input.apiUrl).toString();
@@ -211,14 +219,15 @@ export async function payQuote(input: { apiUrl: string; quoteId: string; secret:
   if (requirement && isStellarNetwork(requirement.network) && requirement.network !== allowed) return { outcome: "refused_locally", message: `Setareh requested a payment on ${requirement.network} (${valueNotice(requirement.network)}); this wallet only signs on ${allowed}.`, meaning: describePayOutcome("refused_network") };
   if (!requirement || requirement.network !== allowed || requirement.asset !== usdcAddressFor(allowed)) return { outcome: "refused_locally", message: "Setareh requested an unsupported payment network or asset.", meaning: describePayOutcome("refused_locally") };
   if (allowed === PUBNET && !input.rpcUrl) return { outcome: "refused_locally", message: "AGENT_STELLAR_RPC_URL is required to sign on stellar:pubnet.", meaning: describePayOutcome("refused_locally") };
-  if (BigInt(requirement.amount) > BigInt(Math.round(input.maxUsdc * 10_000_000))) return { outcome: "refused_locally", message: `Quote exceeds the local ${input.maxUsdc} USDC spending limit.`, meaning: describePayOutcome("refused_locally") };
+  const limit = spendingLimit(input.maxUsdc, allowed);
+  if (BigInt(requirement.amount) > BigInt(Math.round(limit * 10_000_000))) return { outcome: "refused_locally", message: `Quote exceeds the local ${limit} USDC spending limit.`, meaning: describePayOutcome("refused_locally") };
 
   const signer = createEd25519Signer(input.secret, allowed);
   // x402 defaults to a conservative $1 cap. Keep the SDK cap aligned with the explicit local
   // limit checked above rather than disabling its spend controls for the demo wallet.
   const client = x402Client.fromConfig({
     schemes: [{ network: allowed, client: new ExactStellarScheme(signer, input.rpcUrl ? { url: input.rpcUrl } : undefined) }],
-    spendControls: { maxAmountPerPayment: `$${input.maxUsdc}` },
+    spendControls: { maxAmountPerPayment: `$${limit}` },
   });
   let response: Response;
   let requests = 0;

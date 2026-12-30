@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder, type xdr } from "@stellar/stellar-sdk";
 import type { Placement } from "./agent-install.js";
 import { AGENT_PACKAGE_NAME, agentEntryPoint, agentVersion, npxCommand } from "./agent-package.js";
-import { agentHorizonUrl, agentNetwork, AGENT_KEY_PATTERN, checkSetup, DEFAULT_API_URL, redactSecret, usdcBalance, type AgentEnv, type SetupReport } from "./agent-wallet.js";
+import { agentHorizonUrl, agentNetwork, AGENT_KEY_PATTERN, checkSetup, DEFAULT_API_URL, MAINNET_MAX_USDC, redactSecret, usdcBalance, type AgentEnv, type SetupReport } from "./agent-wallet.js";
 import { PUBNET, TESTNET, type StellarNetwork } from "./networks.js";
 
 /**
@@ -33,8 +33,6 @@ export const MCP_SERVER_NAME = "setareh";
 export const USDC_PUBNET = new Asset("USDC", "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN");
 /** Written to agent.env by `init --mainnet`; SDF runs no public RPC for the main network. */
 export const DEFAULT_PUBNET_RPC_URL = "https://mainnet.sorobanrpc.com";
-/** The store's cap per order on the main network, so the wallet refuses more than that on its own. */
-export const MAINNET_MAX_USDC = "5";
 /** 1 XLM keeps the account open, 0.5 the USDC trustline, the rest pays fees. */
 export const MAINNET_MIN_XLM = 2;
 
@@ -103,6 +101,8 @@ export function prepareEnvFile(file: string, agentKey: string | undefined, mainn
   else if (current.SETAREH_AGENT_KEY === undefined) updates.SETAREH_AGENT_KEY = "";
   if (!existingSecret) updates.AGENT_STELLAR_PRIVATE_KEY = Keypair.random().secret();
   if (!current.AGENT_MAX_USDC?.trim()) updates.AGENT_MAX_USDC = real ? MAINNET_MAX_USDC : DEFAULT_MAX_USDC;
+  // A file made for testnet may carry a higher limit. A lower one is the person's choice and stays.
+  else if (real && Number(current.AGENT_MAX_USDC) > Number(MAINNET_MAX_USDC)) updates.AGENT_MAX_USDC = MAINNET_MAX_USDC;
 
   const changed = Object.keys(updates);
   if (changed.length > 0) {

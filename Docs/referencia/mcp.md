@@ -114,7 +114,7 @@ devuelve la clave secreta al agente.
 Se distribuye como el paquete `@micoh18/setareh-agent`, con versión fija:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
@@ -135,11 +135,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "@micoh18/setareh-agent@0.3.7", "mcp"]
+args = ["-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"@micoh18/setareh-agent@0.3.7", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"@micoh18/setareh-agent@0.3.8", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 

@@ -373,3 +373,21 @@ test("init --mainnet refuses to turn a testnet wallet into a real one, and witho
 test("the main network trustline is to the same USDC x402 pays with there", () => {
   assert.equal(USDC_PUBNET.contractId(Networks.PUBLIC), usdcAddressFor(PUBNET));
 });
+
+test("with real money init lowers a limit above 5 USDC and keeps a lower one", () => {
+  const directory = tempDir();
+  try {
+    for (const [index, [before, after]] of [["20", "5"], ["100", "5"], ["2", "2"]].entries()) {
+      const file = join(directory, `real-${index}.env`);
+      writeFileSync(file, `AGENT_MAX_USDC=${before}\n`);
+      assert.equal(prepareEnvFile(file, undefined, true).env.maxUsdc, after);
+      writeFileSync(file, readFileSync(file, "utf8").replace(/AGENT_MAX_USDC=.*/, `AGENT_MAX_USDC=${before}`));
+      assert.equal(prepareEnvFile(file, undefined).env.maxUsdc, after, "a plain init on a real-money file does the same");
+    }
+    const testnet = join(directory, "testnet.env");
+    writeFileSync(testnet, "AGENT_MAX_USDC=30\n");
+    assert.equal(prepareEnvFile(testnet, undefined).env.maxUsdc, "30");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

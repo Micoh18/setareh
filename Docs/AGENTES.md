@@ -21,9 +21,9 @@ repositorio. El paquete npm `@micoh18/setareh-agent`, con versión fija, trae el
 servidor MCP del lado comprador y su instalador:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
-npx -y @micoh18/setareh-agent@0.3.7 check   # revisa la configuración sin firmar nada
-npx -y @micoh18/setareh-agent@0.3.7 mcp     # servidor MCP por stdio (lo arranca el cliente)
+npx -y @micoh18/setareh-agent@0.3.8 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
+npx -y @micoh18/setareh-agent@0.3.8 check   # revisa la configuración sin firmar nada
+npx -y @micoh18/setareh-agent@0.3.8 mcp     # servidor MCP por stdio (lo arranca el cliente)
 ```
 
 El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).

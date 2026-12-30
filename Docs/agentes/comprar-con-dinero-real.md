@@ -58,13 +58,13 @@ sesión en el navegador y, cuando termine, escribe `/exit`.
 Pega esta línea y pulsa Enter:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init --mainnet
+npx -y @micoh18/setareh-agent@0.3.8 init --mainnet
 ```
 
 En Windows es esta, con las comillas:
 
 ```powershell
-npx.cmd -y "@micoh18/setareh-agent@0.3.7" init --mainnet
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" init --mainnet
 ```
 
 La primera línea debe decir **DINERO REAL**. Después:
@@ -82,7 +82,13 @@ Deja la ventana abierta mientras esperas. Si la cierras, corre la misma línea
 otra vez: sigue donde quedó, con la misma wallet.
 
 :::caution[Tu clave secreta]
-Queda sólo en tu computador, en el archivo `agent.env` de la carpeta `.setareh`.
+Queda sólo en tu computador, en este archivo:
+
+- **Mac:** `~/.setareh/agent.env`. La carpeta está oculta: en Finder pulsa
+  Cmd+Shift+G, escribe `~/.setareh` y pulsa Enter.
+- **Windows:** `%USERPROFILE%\.setareh\agent.env`. Pega
+  `%USERPROFILE%\.setareh` en la barra de direcciones del Explorador.
+
 Quien la tenga puede sacar el dinero de la wallet. No la envíes a nadie, tampoco
 a Setareh, y no la muestres en capturas.
 :::
@@ -164,7 +170,7 @@ resultado.
 | Qué ves | Qué hacer |
 | --- | --- |
 | `npx` o `claude` no se reconoce | Cierra la ventana y abre una nueva. Si sigue igual, repite el paso 1 |
-| `su wallet es de prueba (testnet)` | Ya usaste el agente en una prueba anterior. Cambia el nombre de `agent.env` a `agent-testnet.env` en la carpeta `.setareh` y repite el paso 2 |
+| `su wallet es de prueba (testnet)` | Ya usaste el agente en una prueba anterior. Cambia el nombre de `agent.env` a `agent-testnet.env` en la carpeta `.setareh` (cómo abrirla está en el paso 2) y repite ese paso |
 | `La API rechazó la clave de agente` | Pide una clave nueva por privado |
 | Dejó de esperar los fondos | Avisa y, cuando te confirmen el envío, repite el paso 2 |
 | El agente habla de testnet o de USDC de prueba | No sigas. Repite el paso 2 y revisa que la línea termine en `--mainnet` |

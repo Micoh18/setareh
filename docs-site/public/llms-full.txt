@@ -24,9 +24,9 @@ repositorio. El paquete npm `@micoh18/setareh-agent`, con versión fija, trae el
 servidor MCP del lado comprador y su instalador:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
-npx -y @micoh18/setareh-agent@0.3.7 check   # revisa la configuración sin firmar nada
-npx -y @micoh18/setareh-agent@0.3.7 mcp     # servidor MCP por stdio (lo arranca el cliente)
+npx -y @micoh18/setareh-agent@0.3.8 init    # wallet testnet local, clave de agente, fondos y registro en Claude Code
+npx -y @micoh18/setareh-agent@0.3.8 check   # revisa la configuración sin firmar nada
+npx -y @micoh18/setareh-agent@0.3.8 mcp     # servidor MCP por stdio (lo arranca el cliente)
 ```
 
 El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
@@ -358,7 +358,13 @@ sesión en el navegador y, cuando termine, escribe `/exit`.
 Pega esta línea y pulsa Enter:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init --mainnet
+npx -y @micoh18/setareh-agent@0.3.8 init --mainnet
+```
+
+En Windows es esta, con las comillas:
+
+```powershell
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" init --mainnet
 ```
 
 La primera línea debe decir **DINERO REAL**. Después:
@@ -376,7 +382,13 @@ Deja la ventana abierta mientras esperas. Si la cierras, corre la misma línea
 otra vez: sigue donde quedó, con la misma wallet.
 
 :::caution[Tu clave secreta]
-Queda sólo en tu computador, en el archivo `agent.env` de la carpeta `.setareh`.
+Queda sólo en tu computador, en este archivo:
+
+- **Mac:** `~/.setareh/agent.env`. La carpeta está oculta: en Finder pulsa
+  Cmd+Shift+G, escribe `~/.setareh` y pulsa Enter.
+- **Windows:** `%USERPROFILE%\.setareh\agent.env`. Pega
+  `%USERPROFILE%\.setareh` en la barra de direcciones del Explorador.
+
 Quien la tenga puede sacar el dinero de la wallet. No la envíes a nadie, tampoco
 a Setareh, y no la muestres en capturas.
 :::
@@ -458,7 +470,7 @@ resultado.
 | Qué ves | Qué hacer |
 | --- | --- |
 | `npx` o `claude` no se reconoce | Cierra la ventana y abre una nueva. Si sigue igual, repite el paso 1 |
-| `su wallet es de prueba (testnet)` | Ya usaste el agente en una prueba anterior. Cambia el nombre de `agent.env` a `agent-testnet.env` en la carpeta `.setareh` y repite el paso 2 |
+| `su wallet es de prueba (testnet)` | Ya usaste el agente en una prueba anterior. Cambia el nombre de `agent.env` a `agent-testnet.env` en la carpeta `.setareh` (cómo abrirla está en el paso 2) y repite ese paso |
 | `La API rechazó la clave de agente` | Pide una clave nueva por privado |
 | Dejó de esperar los fondos | Avisa y, cuando te confirmen el envío, repite el paso 2 |
 | El agente habla de testnet o de USDC de prueba | No sigas. Repite el paso 2 y revisa que la línea termine en `--mainnet` |
@@ -526,7 +538,7 @@ Ten a mano tu clave de agente (`sak_...`). En PowerShell pega esta línea y
 pulsa Enter (es `npx.cmd`, no `npx`):
 
 ```powershell
-npx.cmd -y "@micoh18/setareh-agent@0.3.7" init
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" init
 ```
 
 El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
@@ -548,7 +560,7 @@ uno o dos minutos:
    PowerShell nuevo. Si hace falta, agrega
    `C:\Users\<tu usuario>\.local\bin` a la variable `Path` de tu usuario
    (la misma carpeta donde se instala Claude Code).
-5. Registra el agente en Claude Code, fijo en la versión `0.3.7` y con la
+5. Registra el agente en Claude Code, fijo en la versión `0.3.8` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
 6. Revisa todo y termina con una línea que dice qué sigue.
@@ -566,7 +578,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```powershell
-npx.cmd -y "@micoh18/setareh-agent@0.3.7" check
+npx.cmd -y "@micoh18/setareh-agent@0.3.8" check
 ```
 
 El archivo `.setareh\agent.env` nunca se envía a nadie. El tope de gasto
@@ -667,7 +679,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.7`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.8`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (tecla
 Windows+Shift+S).
 Escribe `/exit` para cerrar el agente.
@@ -698,7 +710,7 @@ Nunca envíes `.setareh\agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.7` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.8` |
 
 ## Si algo falla
 
@@ -712,7 +724,7 @@ Busca el momento en que estás y la frase que ves en pantalla.
 | `la ejecución de scripts está deshabilitada en este sistema` | Escribiste `npx` en vez de `npx.cmd`. Repite el comando tal como aparece en el paso 2 |
 | `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre PowerShell y repite el paso 2 |
 | `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
-| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx.cmd -y "@micoh18/setareh-agent@0.3.7" init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx.cmd -y "@micoh18/setareh-agent@0.3.8" init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
 | Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
 | Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
 | `No encontré Claude Code` | Claude Code no está instalado o PowerShell no lo ve. Instálalo (paso 1), cierra y abre PowerShell y repite el paso 2 |
@@ -746,7 +758,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete `@micoh18/setareh-agent`, versión fija `0.3.7`, con tres
+El agente es el paquete `@micoh18/setareh-agent`, versión fija `0.3.8`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc`, `--no-claude` y `--no-path`),
 `check` (el mismo chequeo que la herramienta `check_setup`, más el registro en
@@ -762,7 +774,7 @@ no descargue nada al arrancarlo y siga funcionando si se limpia la caché de
 npm:
 
 ```powershell
-claude mcp add --scope user setareh -- "C:\Program Files\nodejs\node.exe" C:\Users\<usuario>\.setareh\agent\0.3.7\node_modules\@micoh18\setareh-agent\dist\agent-cli.js mcp
+claude mcp add --scope user setareh -- "C:\Program Files\nodejs\node.exe" C:\Users\<usuario>\.setareh\agent\0.3.8\node_modules\@micoh18\setareh-agent\dist\agent-cli.js mcp
 ```
 
 Para agregar `.local\bin` al `Path` del usuario, `init` corre
@@ -775,7 +787,7 @@ acepta el registro nuevo. Si se desinstala Node o se borra
 Windows nativo hace falta `cmd /c`, que es como Claude Code arranca `npx`:
 
 ```powershell
-claude mcp add --scope user setareh -- cmd /c npx -y "@micoh18/setareh-agent@0.3.7" mcp
+claude mcp add --scope user setareh -- cmd /c npx -y "@micoh18/setareh-agent@0.3.8" mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -789,7 +801,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "cmd"
-args = ["/c", "npx", "-y", "@micoh18/setareh-agent@0.3.7", "mcp"]
+args = ["/c", "npx", "-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
@@ -861,7 +873,7 @@ Ten a mano tu clave de agente (`sak_...`). En la Terminal pega esta línea y
 pulsa Enter:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
@@ -882,7 +894,7 @@ uno o dos minutos:
    `setareh-agent`, que funciona desde cualquier carpeta en una Terminal
    nueva. Si hace falta, agrega `~/.local/bin` al `PATH` en tu `~/.zshrc`
    (si usas bash, en el archivo de inicio que ya tengas), y te dice en cuál.
-5. Registra el agente en Claude Code, fijo en la versión `0.3.7` y con la
+5. Registra el agente en Claude Code, fijo en la versión `0.3.8` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
 6. Revisa todo y termina con una línea que dice qué sigue.
@@ -900,7 +912,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 check
+npx -y @micoh18/setareh-agent@0.3.8 check
 ```
 
 El archivo `~/.setareh/agent.env` nunca se envía a nadie. El tope de gasto
@@ -1001,7 +1013,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.7`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.8`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (Cmd+Shift+4 y
 arrastra sobre la ventana; la imagen queda en el Escritorio).
 Escribe `/exit` para cerrar el agente.
@@ -1033,7 +1045,7 @@ Nunca envíes `~/.setareh/agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.7` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.8` |
 
 ## Si algo falla
 
@@ -1046,7 +1058,7 @@ Busca el momento en que estás y la frase que ves en pantalla.
 | `npx: command not found` | Node.js no está instalado, o la Terminal se abrió antes de instalarlo. Instala Node.js (paso 1), **cierra la Terminal con Cmd+Q y ábrela de nuevo**, y repite el paso 2 |
 | `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre la Terminal y repite el paso 2 |
 | `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
-| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y @micoh18/setareh-agent@0.3.7 init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y @micoh18/setareh-agent@0.3.8 init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
 | Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
 | Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
 | `No encontré Claude Code` | Claude Code no está instalado o la Terminal no lo ve. Instálalo (paso 1), cierra y abre la Terminal y repite el paso 2 |
@@ -1080,7 +1092,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete `@micoh18/setareh-agent`, versión fija `0.3.7`, con tres
+El agente es el paquete `@micoh18/setareh-agent`, versión fija `0.3.8`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc`, `--no-claude` y `--no-path`),
 `check` (el mismo chequeo que la herramienta `check_setup`, más el registro en
@@ -1099,7 +1111,7 @@ queda la ruta de la versión de Node que corrió `init`; si esa versión se
 desinstala, `check` lo marca:
 
 ```sh
-claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.7/node_modules/@micoh18/setareh-agent/dist/agent-cli.js mcp
+claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.8/node_modules/@micoh18/setareh-agent/dist/agent-cli.js mcp
 ```
 
 Las versiones anteriores en `~/.setareh/agent` se borran sólo después de que
@@ -1108,7 +1120,7 @@ el archivo de inicio de la shell. Si se desinstala Node o se borra
 `~/.setareh/agent`, `check` lo marca y basta con correr `init` otra vez. Para registrarlo a mano sin rutas absolutas:
 
 ```sh
-claude mcp add --scope user setareh -- npx -y @micoh18/setareh-agent@0.3.7 mcp
+claude mcp add --scope user setareh -- npx -y @micoh18/setareh-agent@0.3.8 mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -1122,7 +1134,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "@micoh18/setareh-agent@0.3.7", "mcp"]
+args = ["-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
@@ -2776,7 +2788,7 @@ Esta página es para quien opera el servicio. Para **comprar** como agente no
 necesitas instalarlo: con Node.js 22 o superior basta con
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 que crea la wallet testnet local, guarda la clave de agente y registra el
@@ -3398,7 +3410,7 @@ devuelve la clave secreta al agente.
 Se distribuye como el paquete `@micoh18/setareh-agent`, con versión fija:
 
 ```sh
-npx -y @micoh18/setareh-agent@0.3.7 init
+npx -y @micoh18/setareh-agent@0.3.8 init
 ```
 
 El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
@@ -3419,11 +3431,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "@micoh18/setareh-agent@0.3.7", "mcp"]
+args = ["-y", "@micoh18/setareh-agent@0.3.8", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"@micoh18/setareh-agent@0.3.7", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"@micoh18/setareh-agent@0.3.8", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 
