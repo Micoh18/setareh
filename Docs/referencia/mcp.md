@@ -114,12 +114,12 @@ devuelve la clave secreta al agente.
 Se distribuye como el paquete `setareh-agent`, con versión fija:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz init
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
+La versión más reciente (`0.3.6`) se instala por ahora desde el
+[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.6).
+En npm sigue la `0.3.4`; la `0.3.6` se publicará ahí más adelante. Si algún
 mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
 página en su lugar.
 
@@ -138,11 +138,11 @@ código de salida distinto de cero si algo falla. Para otro cliente MCP por
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]
+args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz", "mcp"]
 ```
 
 En Windows nativo, `command = "cmd"` y `args = ["/c", "npx", "-y",
-"https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
+"https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz", "mcp"]`. El código es `backend/src/agent-mcp.ts`; quien
 clona el repositorio lo tiene también declarado en `.mcp.json`, con la wallet
 de `backend/agent.env`.
 

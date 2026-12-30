@@ -58,12 +58,12 @@ Ten a mano tu clave de agente (`sak_...`). En la Terminal pega esta línea y
 pulsa Enter:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz init
 ```
 
-La versión más reciente (`0.3.5`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.5).
-En npm sigue la `0.3.4`; la `0.3.5` se publicará ahí más adelante. Si algún
+La versión más reciente (`0.3.6`) se instala por ahora desde el
+[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.6).
+En npm sigue la `0.3.4`; la `0.3.6` se publicará ahí más adelante. Si algún
 mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
 página en su lugar.
 
@@ -82,7 +82,7 @@ uno o dos minutos:
    `setareh-agent`, que funciona desde cualquier carpeta en una Terminal
    nueva. Si hace falta, agrega `~/.local/bin` al `PATH` en tu `~/.zshrc`
    (si usas bash, en el archivo de inicio que ya tengas), y te dice en cuál.
-5. Registra el agente en Claude Code, fijo en la versión `0.3.5` y con la
+5. Registra el agente en Claude Code, fijo en la versión `0.3.6` y con la
    ruta completa de esa copia, así Claude Code lo encuentra aunque la
    terminal no lo haga y aunque se limpie la caché de npm.
 6. Revisa todo y termina con una línea que dice qué sigue.
@@ -100,7 +100,7 @@ Puedes correr el mismo comando las veces que quieras: no crea otra wallet ni
 duplica nada. Para revisar sin cambiar nada:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz check
+npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz check
 ```
 
 El archivo `~/.setareh/agent.env` nunca se envía a nadie. El tope de gasto
@@ -201,7 +201,7 @@ Guarda la evidencia de todo lo que hicimos en una carpeta llamada evidencia dent
 ```
 
 El agente crea siete archivos, de `01-check.json` a `07-orden-final.json`,
-y te dice la versión del agente, `0.3.5`. Luego haz una captura de pantalla
+y te dice la versión del agente, `0.3.6`. Luego haz una captura de pantalla
 de la respuesta del mensaje 4 y otra de la del mensaje 5 (Cmd+Shift+4 y
 arrastra sobre la ventana; la imagen queda en el Escritorio).
 Escribe `/exit` para cerrar el agente.
@@ -233,7 +233,7 @@ Nunca envíes `~/.setareh/agent.env` ni nada de su contenido. El
 | Mensaje 3 | Un `quoteId`, un total menor a 20 USDC y una hora de vencimiento a 10 minutos |
 | Mensaje 4 | `status: created`, nombre de orden, hash y `successful: true` en Horizon |
 | Mensaje 5 | `rejected_before_payment`, código `409`, un `meaning` en español, y el estado sigue con una sola orden y el mismo hash |
-| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.5` |
+| Mensaje 6 | Siete archivos en la carpeta y la versión `0.3.6` |
 
 ## Si algo falla
 
@@ -246,7 +246,7 @@ Busca el momento en que estás y la frase que ves en pantalla.
 | `npx: command not found` | Node.js no está instalado, o la Terminal se abrió antes de instalarlo. Instala Node.js (paso 1), **cierra la Terminal con Cmd+Q y ábrela de nuevo**, y repite el paso 2 |
 | `Este agente necesita Node.js 22 o superior` | Instala la versión LTS desde [nodejs.org](https://nodejs.org/), cierra y abre la Terminal y repite el paso 2 |
 | `Esa clave de agente no tiene el formato correcto` | La clave quedó cortada o con espacios. Repite el paso 2 y pégala completa, tal como llegó (empieza con `sak_`) |
-| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
+| `La API rechazó la clave de agente` o un código `401` | Repite el paso 2 con `--key` al final y tu clave: `npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz init --key sak_...`. Si sigue fallando, pide una clave nueva por el canal privado |
 | Se queda esperando USDC y no llegan | Pulsa Enter para seguir y envía tu dirección pública (`G...`) por el canal privado; Setareh te transfiere USDC de prueba. Cuando lleguen, corre `check` |
 | Falla la cuenta, el XLM o el USDC | La red de prueba no respondió a tiempo. Repite el paso 2: retoma donde quedó, con la misma wallet |
 | `No encontré Claude Code` | Claude Code no está instalado o la Terminal no lo ve. Instálalo (paso 1), cierra y abre la Terminal y repite el paso 2 |
@@ -280,7 +280,7 @@ Los estados y su recuperación están en
 
 ## Para evaluadores técnicos
 
-El agente es el paquete `setareh-agent`, versión fija `0.3.5`, con tres
+El agente es el paquete `setareh-agent`, versión fija `0.3.6`, con tres
 comandos: `init` (wallet, clave de agente, fondos testnet y registro en
 Claude Code; acepta `--key`, `--skip-usdc`, `--no-claude` y `--no-path`),
 `check` (el mismo chequeo que la herramienta `check_setup`, más el registro en
@@ -299,7 +299,7 @@ queda la ruta de la versión de Node que corrió `init`; si esa versión se
 desinstala, `check` lo marca:
 
 ```sh
-claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.5/node_modules/setareh-agent/dist/agent-cli.js mcp
+claude mcp add --scope user setareh -- /opt/homebrew/bin/node ~/.setareh/agent/0.3.6/node_modules/setareh-agent/dist/agent-cli.js mcp
 ```
 
 Las versiones anteriores en `~/.setareh/agent` se borran sólo después de que
@@ -308,7 +308,7 @@ el archivo de inicio de la shell. Si se desinstala Node o se borra
 `~/.setareh/agent`, `check` lo marca y basta con correr `init` otra vez. Para registrarlo a mano sin rutas absolutas:
 
 ```sh
-claude mcp add --scope user setareh -- npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz mcp
+claude mcp add --scope user setareh -- npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz mcp
 ```
 
 El servidor expone `check_setup`, `search_catalog`, `check_availability`,
@@ -322,7 +322,7 @@ declara en `~/.codex/config.toml`:
 ```toml
 [mcp_servers.setareh]
 command = "npx"
-args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.5/setareh-agent-0.3.5.tgz", "mcp"]
+args = ["-y", "https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz", "mcp"]
 ```
 
 El código del paquete es el de `backend/src` (`agent-cli.ts`,
