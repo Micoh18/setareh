@@ -137,11 +137,11 @@ test("the trustline init creates is to the same USDC x402 pays with", () => {
 
 test("the Claude Code registration is pinned to this version, at user scope, with cmd /c on Windows", () => {
   const posix = mcpRegistration({ platform: "darwin", version: "9.9.9" });
-  assert.deepEqual(posix.args, ["mcp", "add", "--scope", "user", "setareh", "--", "npx", "-y", "setareh-agent@9.9.9", "mcp"]);
+  assert.deepEqual(posix.args, ["mcp", "add", "--scope", "user", "setareh", "--", "npx", "-y", "@micoh18/setareh-agent@9.9.9", "mcp"]);
   const windows = mcpRegistration({ platform: "win32", version: "9.9.9", envFile: "C:\\Mis datos\\agent.env" });
-  assert.deepEqual(windows.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env", "--", "cmd", "/c", "npx", "-y", "setareh-agent@9.9.9", "mcp"]);
+  assert.deepEqual(windows.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env", "--", "cmd", "/c", "npx", "-y", "@micoh18/setareh-agent@9.9.9", "mcp"]);
   assert.match(windows.display, /"SETAREH_AGENT_ENV_FILE=C:\\Mis datos\\agent.env"/, "a path with spaces is shown ready to paste");
-  assert.equal(mcpRegistration().args.includes(`setareh-agent@${agentVersion()}`), true, "the default version is the package's own");
+  assert.equal(mcpRegistration().args.includes(`@micoh18/setareh-agent@${agentVersion()}`), true, "the default version is the package's own");
 });
 
 test("from the installed package Claude Code starts the server with absolute node and script paths, no npx or PATH", () => {
@@ -152,7 +152,7 @@ test("from the installed package Claude Code starts the server with absolute nod
   assert.match(windows.display, /"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Ana Pérez\\/, "paths with spaces are quoted for the shell");
   const withEnv = mcpRegistration({ platform: "darwin", launch: { node: "/usr/local/bin/node", script: "/tmp/agent-cli.js" }, envFile: "/tmp/agent.env" });
   assert.deepEqual(withEnv.args.slice(5), ["-e", "SETAREH_AGENT_ENV_FILE=/tmp/agent.env", "--", "/usr/local/bin/node", "/tmp/agent-cli.js", "mcp"]);
-  assert.deepEqual(mcpRegistration({ platform: "linux", version: "1.0.0", launch: null }).args.slice(-4), ["npx", "-y", "setareh-agent@1.0.0", "mcp"], "without a package, the pinned npx form");
+  assert.deepEqual(mcpRegistration({ platform: "linux", version: "1.0.0", launch: null }).args.slice(-4), ["npx", "-y", "@micoh18/setareh-agent@1.0.0", "mcp"], "without a package, the pinned npx form");
 });
 
 test("the native Claude Code path is the installer's .local/bin folder", () => {
@@ -166,7 +166,7 @@ test("registering twice leaves exactly one server, and a missing claude is repor
   assert.equal(registerWithClaude(claude, registration).registered, true);
   assert.equal(registerWithClaude(claude, mcpRegistration({ platform: "linux", version: "1.0.1" })).registered, true);
   assert.equal(servers.size, 1);
-  assert.deepEqual(servers.get("setareh"), ["npx", "-y", "setareh-agent@1.0.1", "mcp"]);
+  assert.deepEqual(servers.get("setareh"), ["npx", "-y", "@micoh18/setareh-agent@1.0.1", "mcp"]);
   assert.deepEqual(registerWithClaude(fakeClaude(false).claude, registration), { registered: false, reason: "missing" });
 });
 
@@ -181,7 +181,7 @@ test("init funds the wallet, buys test USDC and registers once; a second run reu
     assert.deepEqual(calls, ["fund", "trustline", "buy"]);
     assert.equal(accounts.get(result.publicKey)?.usdc, 20);
     assert.equal(result.registered, true);
-    assert.ok(claude.servers.get("setareh")!.includes(`setareh-agent@${agentVersion()}`));
+    assert.ok(claude.servers.get("setareh")!.includes(`@micoh18/setareh-agent@${agentVersion()}`));
     const secret = dotenv.parse(readFileSync(file, "utf8")).AGENT_STELLAR_PRIVATE_KEY!;
     const output = first.lines.join("\n");
     assert.ok(!output.includes(secret), "the wallet secret is never printed");
@@ -272,7 +272,7 @@ test("check reads as plain lines, hides secrets and names the one next step", ()
   const lines = formatReport(report, [secret]);
   assert.equal(lines[0], "  [ok]    Node.js: Node 24");
   assert.equal(lines[1], "  [falta] Clave de agente: rechazada [redacted]");
-  assert.match(lines.at(-1)!, /Sólo falta la clave de agente: corre de nuevo npx(\.cmd)? -y setareh-agent@\S+ init/);
+  assert.match(lines.at(-1)!, /Sólo falta la clave de agente: corre de nuevo npx(\.cmd)? -y "?@micoh18\/setareh-agent@\S+ init/);
 });
 
 test("init registers the stable copy it placed, and clears old versions only once Claude Code accepted it", async () => {

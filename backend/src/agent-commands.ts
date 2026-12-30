@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { homedir } from "node:os";
 import { placeAgent, registrationCheck, registrationStatus } from "./agent-install.js";
-import { AGENT_PACKAGE_NAME, agentPackageRoot, agentVersion, npxCommand } from "./agent-package.js";
+import { AGENT_COMMAND_NAME, AGENT_PACKAGE_NAME, agentPackageRoot, agentVersion, npxCommand } from "./agent-package.js";
 import { startAgentMcp } from "./agent-mcp.js";
 import { horizonLedger, MCP_SERVER_NAME, runInit, systemClaude, formatReport } from "./agent-setup.js";
 import { checkSetup, loadAgentEnv, redactSecret } from "./agent-wallet.js";
@@ -15,7 +15,7 @@ Uso:
   ${npxCommand("init")} [--mainnet] [--key sak_…] [--skip-usdc] [--no-claude] [--no-path]
       Crea la wallet de prueba y ~/.setareh/agent.env, guarda la clave de agente,
       consigue XLM y USDC de prueba, instala el agente en ~/.setareh/agent, crea el
-      comando ${AGENT_PACKAGE_NAME} en ~/.local/bin y lo registra en Claude Code.
+      comando ${AGENT_COMMAND_NAME} en ~/.local/bin y lo registra en Claude Code.
       --mainnet prepara una wallet de la red principal, con DINERO REAL: no consigue
       fondos, espera a que se los envíen y no paga más de 5 USDC por compra.
       --no-path no toca el PATH: crea el comando pero no agrega ~/.local/bin.

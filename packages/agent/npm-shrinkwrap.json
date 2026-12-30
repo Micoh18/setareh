@@ -1,11 +1,11 @@
 {
-  "name": "setareh-agent",
+  "name": "@micoh18/setareh-agent",
   "version": "0.3.7",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
-      "name": "setareh-agent",
+      "name": "@micoh18/setareh-agent",
       "version": "0.3.7",
       "license": "MIT",
       "dependencies": {

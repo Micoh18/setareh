@@ -58,7 +58,13 @@ sesión en el navegador y, cuando termine, escribe `/exit`.
 Pega esta línea y pulsa Enter:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.7/setareh-agent-0.3.7.tgz init --mainnet
+npx -y @micoh18/setareh-agent@0.3.7 init --mainnet
+```
+
+En Windows es esta, con las comillas:
+
+```powershell
+npx.cmd -y "@micoh18/setareh-agent@0.3.7" init --mainnet
 ```
 
 La primera línea debe decir **DINERO REAL**. Después:

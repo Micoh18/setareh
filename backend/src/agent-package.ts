@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
  * SDK, so an old Node gets a clear message instead of a syntax or import error.
  */
 
-export const AGENT_PACKAGE_NAME = "setareh-agent";
+export const AGENT_PACKAGE_NAME = "@micoh18/setareh-agent";
+/** The command the package installs. It stays unscoped whatever npm account publishes the package. */
+export const AGENT_COMMAND_NAME = "setareh-agent";
 export const MIN_NODE_MAJOR = 22;
 
 type PackageJson = { name?: string; version?: string };
@@ -65,8 +67,10 @@ export function agentPackageRoot() {
 
 /**
  * The command a person types, pinned to this exact version. On Windows it says `npx.cmd`: in
- * PowerShell a bare `npx` runs npx.ps1, which the default script policy blocks.
+ * PowerShell a bare `npx` runs npx.ps1, which the default script policy blocks. The name goes in
+ * quotes there because PowerShell gives a leading @ its own meaning.
  */
 export function npxCommand(subcommand: string, platform: NodeJS.Platform = process.platform) {
-  return `${platform === "win32" ? "npx.cmd" : "npx"} -y ${AGENT_PACKAGE_NAME}@${agentVersion()} ${subcommand}`;
+  const spec = `${AGENT_PACKAGE_NAME}@${agentVersion()}`;
+  return platform === "win32" ? `npx.cmd -y "${spec}" ${subcommand}` : `npx -y ${spec} ${subcommand}`;
 }

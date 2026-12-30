@@ -1,4 +1,4 @@
-# setareh-agent
+# @micoh18/setareh-agent
 
 Agente comprador de [Setareh](https://docs.setareh.site/) para Claude Code y
 cualquier cliente MCP: busca en una tienda conectada a Setareh, fija
@@ -20,7 +20,7 @@ Fija siempre la versión. En Windows, desde PowerShell, escribe `npx.cmd` en
 vez de `npx`.
 
 ```sh
-npx -y setareh-agent@0.3.7 init
+npx -y @micoh18/setareh-agent@0.3.7 init
 ```
 
 Prepara la máquina y se puede repetir sin riesgo: una segunda corrida usa la
@@ -49,7 +49,7 @@ misma wallet y deja un solo registro.
 7. Termina con el mismo chequeo que `check`.
 
 ```sh
-npx -y setareh-agent@0.3.7 check
+npx -y @micoh18/setareh-agent@0.3.7 check
 ```
 
 Revisa Node, el archivo de configuración, el servicio, la clave de agente,
@@ -59,7 +59,7 @@ apunte a archivos que existen. Después de `init` también se puede escribir
 código distinto de cero si algo falta; `--json` entrega el informe crudo.
 
 ```sh
-npx -y setareh-agent@0.3.7 mcp
+npx -y @micoh18/setareh-agent@0.3.7 mcp
 ```
 
 El servidor MCP por `stdio`, con siete herramientas: `check_setup`,

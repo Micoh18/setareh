@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join, relative, resolve, isAbsolute } from "node:path";
-import { AGENT_PACKAGE_NAME, npxCommand } from "./agent-package.js";
+import { AGENT_COMMAND_NAME, AGENT_PACKAGE_NAME, npxCommand } from "./agent-package.js";
 
 /**
  * Where the buyer agent lives once `init` has run, so that neither Claude Code nor a new terminal
@@ -18,7 +18,7 @@ import { AGENT_PACKAGE_NAME, npxCommand } from "./agent-package.js";
  * `setareh-agent` command into `~/.local/bin`, the same folder Claude Code's native installer uses.
  */
 
-export const LAUNCHER_NAME = AGENT_PACKAGE_NAME;
+export const LAUNCHER_NAME = AGENT_COMMAND_NAME;
 const PATH_MARKER = "# Añadido por setareh-agent";
 
 export function stableRoot(home: string) {
@@ -94,7 +94,8 @@ const runNode: Runner = (node, args) => {
  * only on setareh-agent, that whole folder is copied; otherwise only the package.
  */
 export function copySource(packageRoot: string) {
-  const parent = resolve(packageRoot, "..");
+  // A scoped package sits one level deeper: node_modules/@scope/name.
+  const parent = resolve(packageRoot, AGENT_PACKAGE_NAME.includes("/") ? "../.." : "..");
   if (basename(parent) === "node_modules") {
     const installRoot = resolve(parent, "..");
     try {

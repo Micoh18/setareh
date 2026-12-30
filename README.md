@@ -135,16 +135,13 @@ Una confirmación se interpreta en contexto del último quote activo: respuestas
 Para comprar en una tienda conectada a Setareh desde tu propia máquina no hace falta clonar este repositorio. Con Node.js 22 o superior y Claude Code instalados:
 
 ```sh
-npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz init
+npx -y @micoh18/setareh-agent@0.3.7 init
 ```
 
-La versión más reciente (`0.3.6`) se instala por ahora desde el
-[Release de GitHub](https://github.com/Micoh18/setareh/releases/tag/agent-v0.3.6).
-En npm sigue la `0.3.4`; la `0.3.6` se publicará ahí más adelante. Si algún
-mensaje del agente sugiere `npx -y setareh-agent@…`, usa la dirección de esta
-página en su lugar.
+El paquete es [`@micoh18/setareh-agent`](https://www.npmjs.com/package/@micoh18/setareh-agent).
+Reemplaza a `setareh-agent`, que quedó en la `0.3.4` y ya no se actualiza.
 
-`init` crea una wallet Stellar testnet en tu computador (la clave secreta queda en `~/.setareh/agent.env` y no se imprime), guarda tu clave de agente, consigue XLM y USDC de prueba y registra el servidor MCP del lado comprador en Claude Code con la versión fija. `npx -y https://github.com/Micoh18/setareh/releases/download/agent-v0.3.6/setareh-agent-0.3.6.tgz check` revisa todo sin firmar nada. En Windows, desde PowerShell, usa `npx.cmd`. La guía para personas evaluadoras está en [Reproducir el piloto](Docs/agentes/reproducir-el-piloto.md) y el paquete en [`packages/agent`](packages/agent/README.md).
+`init` crea una wallet Stellar testnet en tu computador (la clave secreta queda en `~/.setareh/agent.env` y no se imprime), guarda tu clave de agente, consigue XLM y USDC de prueba y registra el servidor MCP del lado comprador en Claude Code con la versión fija. `npx -y @micoh18/setareh-agent@0.3.7 check` revisa todo sin firmar nada. En Windows, desde PowerShell, usa `npx.cmd`. La guía para personas evaluadoras está en [Reproducir el piloto](Docs/agentes/reproducir-el-piloto.md) y el paquete en [`packages/agent`](packages/agent/README.md).
 
 ### Operar el servicio: requisitos
 
@@ -192,7 +189,7 @@ cwd = "C:/ruta/a/setareh/backend"
 
 La herramienta `pay_and_place_order` devuelve una URL HTTP completa cuando `SETAREH_BASE_URL` está configurada.
 
-El servidor del lado comprador (`backend/src/agent-mcp.ts`) se distribuye como el paquete `setareh-agent` (ver [Comprar como agente](#comprar-como-agente)). Desde un clon, `.mcp.json` en la raíz lo declara con la wallet de `backend/agent.env` y Claude Code lo carga solo.
+El servidor del lado comprador (`backend/src/agent-mcp.ts`) se distribuye como el paquete `@micoh18/setareh-agent` (ver [Comprar como agente](#comprar-como-agente)). Desde un clon, `.mcp.json` en la raíz lo declara con la wallet de `backend/agent.env` y Claude Code lo carga solo.
 
 ## Seguridad y límites
 
@@ -209,7 +206,7 @@ El servidor del lado comprador (`backend/src/agent-mcp.ts`) se distribuye como e
 ```text
 .
 ├── packages/brand/              # tokens, fuentes y activos de marca compartidos
-├── packages/agent/              # paquete npm setareh-agent, compilado desde backend/src
+├── packages/agent/              # paquete npm @micoh18/setareh-agent, compilado desde backend/src
 ├── landing/                     # setareh.site (Astro estático)
 ├── backend/                     # MCP, API HTTP x402 y lógica de comercio
 │   ├── src/commerce.ts          # ciclo quote → pago → orden
