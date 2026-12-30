@@ -7,8 +7,9 @@ import { Keypair, Networks } from "@stellar/stellar-sdk";
 import { USDC_TESTNET_ADDRESS } from "@x402/stellar";
 import dotenv from "dotenv";
 import { agentVersion } from "./agent-package.js";
-import { formatReport, mcpRegistration, nativeClaudePath, prepareEnvFile, registerWithClaude, runInit, upsertEnvText, USDC_TESTNET, type ClaudeCli, type InitDeps, type TestnetLedger } from "./agent-setup.js";
+import { formatReport, mcpRegistration, nativeClaudePath, prepareEnvFile, registerWithClaude, runInit, upsertEnvText, USDC_PUBNET, USDC_TESTNET, type ClaudeCli, type InitDeps, type TestnetLedger } from "./agent-setup.js";
 import { agentEnvPath, DEFAULT_API_URL } from "./agent-wallet.js";
+import { PUBNET, usdcAddressFor } from "./networks.js";
 
 const AGENT_KEY = `sak_0a1b2c3d_${"k".repeat(43)}`;
 
@@ -300,4 +301,75 @@ test("init registers the stable copy it placed, and clears old versions only onc
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+/** Main network double: funds appear only because someone sends them, one step per poll. */
+function fakeMainnet() {
+  const calls: string[] = [];
+  let account: { xlm: number; usdc?: number } | undefined;
+  let polls = 0;
+  const ledger: TestnetLedger = {
+    async balances() {
+      polls += 1;
+      if (polls === 3) account = { xlm: 3 };
+      if (account?.usdc === 0 && polls > 5) account.usdc = 4.5;
+      return account ? { ...account } : undefined;
+    },
+    async fund() { calls.push("fund"); },
+    async addUsdcTrustline() { calls.push("trustline"); account!.usdc = 0; },
+    async buyUsdc() { calls.push("buy"); return undefined; },
+  };
+  return { ledger, calls };
+}
+
+test("init --mainnet waits for real funds, adds the trustline and never touches testnet", async () => {
+  const directory = tempDir();
+  const file = join(directory, "agent.env");
+  const testnet = fakeLedger();
+  const mainnet = fakeMainnet();
+  const run = deps({ ledger: testnet.ledger, mainnetLedger: mainnet.ledger, claude: fakeClaude().claude });
+  try {
+    const result = await runInit({ envFile: file, customEnvFile: true, key: AGENT_KEY, interactive: true, mainnet: true }, run.deps);
+    assert.deepEqual(mainnet.calls, ["trustline"], "no faucet and no trade with real money");
+    assert.deepEqual(testnet.calls, []);
+    const env = dotenv.parse(readFileSync(file, "utf8"));
+    assert.equal(env.AGENT_NETWORK, PUBNET);
+    assert.equal(env.AGENT_MAX_USDC, "5");
+    assert.ok(env.AGENT_STELLAR_RPC_URL);
+    const output = run.lines.join("\n");
+    assert.match(output, /DINERO REAL/);
+    assert.match(output, /Llegaron 4\.5 USDC reales/);
+    assert.doesNotMatch(output, /de prueba/);
+    assert.ok(!output.includes(env.AGENT_STELLAR_PRIVATE_KEY!));
+
+    // A later plain `init` stays on the main network and on the same wallet.
+    const again = await runInit({ envFile: file, customEnvFile: true, interactive: false }, deps({ ledger: testnet.ledger, mainnetLedger: mainnet.ledger, claude: fakeClaude().claude }).deps);
+    assert.equal(again.publicKey, result.publicKey);
+    assert.deepEqual(testnet.calls, []);
+    assert.deepEqual(mainnet.calls, ["trustline"]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("init --mainnet refuses to turn a testnet wallet into a real one, and without a terminal it does not wait", async () => {
+  const directory = tempDir();
+  const file = join(directory, "agent.env");
+  try {
+    prepareEnvFile(file, AGENT_KEY);
+    const before = readFileSync(file, "utf8");
+    assert.throws(() => prepareEnvFile(file, undefined, true), /es de prueba/);
+    assert.equal(readFileSync(file, "utf8"), before);
+    const mainnet = fakeMainnet();
+    const run = deps({ ledger: fakeLedger().ledger, mainnetLedger: mainnet.ledger, claude: fakeClaude().claude });
+    const result = await runInit({ envFile: join(directory, "real.env"), customEnvFile: true, key: AGENT_KEY, interactive: false, mainnet: true }, run.deps);
+    assert.match(run.lines.join("\n"), new RegExp(result.publicKey));
+    assert.deepEqual(mainnet.calls, []);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the main network trustline is to the same USDC x402 pays with there", () => {
+  assert.equal(USDC_PUBNET.contractId(Networks.PUBLIC), usdcAddressFor(PUBNET));
 });

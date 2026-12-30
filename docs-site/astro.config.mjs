@@ -62,6 +62,7 @@ export default defineConfig({
             { slug: 'referencia/mcp' },
             { slug: 'referencia/http-x402' },
             { slug: 'agentes/checkout' },
+            { slug: 'agentes/comprar-con-dinero-real' },
             { slug: 'agentes/reproducir-el-piloto' },
             { slug: 'agentes/reproducir-el-piloto-windows' },
             { slug: 'comercios/plataformas' },
